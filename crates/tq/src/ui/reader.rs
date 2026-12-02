@@ -7,7 +7,10 @@ use ratatui::style::{Modifier, Style};
 use tq_core::{LineKind, Result, Rgba, WordKind};
 
 use super::chrome::{self, bold, fg, italic, put, put_fit, put_right, put_segs, Status};
-use super::image::{line_window, marked, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer};
+use super::image::{
+    line_window, marked, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer, MISTAKE, SPOKEN_WORD,
+    SUSPECTED,
+};
 use super::{gfx_label, slots, Chrome, PAGE_ASPECT};
 use crate::app::palette::revelation_name;
 use crate::app::App;
@@ -53,6 +56,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
         (":", "jump"),
         ("v", "study"),
         ("space", "play"),
+        ("r", "recite"),
         ("m", "mark"),
     ];
     let status = match layout {
@@ -236,6 +240,10 @@ fn ayah_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
     let used = chrome::facts(buf, Rect::new(inner.x, col.y, inner.width, col.left()), &items);
     col.gap(used + 1);
     col.rule(buf);
+    if app.recite.active() || !app.recite.mistakes.is_empty() {
+        heard_section(app, buf, &mut col);
+        col.rule(buf);
+    }
     col.line(buf, "BOOKMARKS", fg(theme::DIM));
     if app.marks.is_empty() {
         col.line(buf, "m then a letter marks an ayah", fg(theme::DIMMER));
@@ -253,6 +261,41 @@ fn ayah_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
         put_right(buf, Rect::new(inner.x, col.y, inner.width, 1), &mark.to_string(), fg(theme::DIM));
         col.y += 1;
     }
+}
+
+/// What the recogniser has heard of the reader's recitation.
+fn heard_section(app: &App, buf: &mut Buffer, col: &mut Column) {
+    use crate::app::ReciteState;
+    col.line(buf, "YOUR RECITATION", fg(theme::DIM));
+    let r = &app.recite;
+    let state = match r.state {
+        ReciteState::Off => "stopped",
+        ReciteState::Starting => "loading the recogniser …",
+        ReciteState::Listening => "listening for where you are",
+        ReciteState::Following => "following you",
+        ReciteState::Lost => "lost the place",
+        ReciteState::Finishing => "finishing …",
+    };
+    col.line(buf, state, fg(if r.state == ReciteState::Following { theme::CHIP_RECITE } else { theme::TEXT }));
+    if r.mistakes.is_empty() {
+        if r.active() {
+            col.line(buf, "no mistakes heard", fg(theme::DIMMER));
+        }
+    } else {
+        // The newest first: that is the one the reader wants to see.
+        let room = col.left().saturating_sub(4).clamp(1, 6) as usize;
+        for m in r.mistakes.iter().rev().take(room) {
+            let line = format!("{}:{}  {}{}", m.at, m.word, m.label(), if m.confirmed { "" } else { " ?" });
+            col.line(buf, &line, fg(if m.confirmed { theme::ERROR } else { theme::DIM }));
+        }
+        if r.mistakes.len() > room {
+            col.line(buf, &format!("… and {} earlier", r.mistakes.len() - room), fg(theme::DIMMER));
+        }
+    }
+    if !r.active() {
+        col.line(buf, "r listens again", fg(theme::DIMMER));
+    }
+    col.gap(1);
 }
 
 /// The compact line view (see the 80×24 mockup).
@@ -408,7 +451,7 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
     };
     let cur = app.cur;
     let page = app.page;
-    let spoken = app.spoken_word_id();
+    let marks = page_marks(app);
     let layer_image = |app: &mut App, layer: Option<PageLayer>, h: u32| match layer {
         Some(l) => page_layer(app, l, page, w_px, h, !band, Some(cur)),
         None => page_image(app, page, w_px, h, !band, Some(cur)),
@@ -422,7 +465,7 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
         for (n, &(slot, layer, fill)) in layers.iter().enumerate() {
             let (img, key) = layer_image(app, layer, rows as u32 * ch)?;
             // The word being recited is marked on the bottom layer.
-            match spoken.filter(|_| n == 0).and_then(|id| marked(app, slot, key, &img, id)) {
+            match Some(&marks).filter(|m| n == 0 && !m.is_empty()).and_then(|m| marked(app, slot, key, &img, m)) {
                 Some((bitmap, key)) => place_fitted(app, buf, slot, rect, key, &bitmap, HAlign::Center, true, fill),
                 None => place_fitted(app, buf, slot, rect, key, &img.bitmap, HAlign::Center, true, fill),
             }
@@ -445,12 +488,28 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
     };
     for (n, &(slot, layer, _)) in layers.iter().enumerate() {
         let (img, key) = layer_image(app, layer, full_h)?;
-        match spoken.filter(|_| n == 0).and_then(|id| marked(app, slot, key, &img, id)) {
+        match Some(&marks).filter(|m| n == 0 && !m.is_empty()).and_then(|m| marked(app, slot, key, &img, m)) {
             Some((bitmap, key)) => place_window(app, buf, slot, rect, key, &bitmap, top),
             None => place_window(app, buf, slot, rect, key, &img.bitmap, top),
         }
     }
     Ok(rect)
+}
+
+/// Words to mark on the page: the one being recited, and what the
+/// recogniser heard go wrong.
+fn page_marks(app: &mut App) -> Vec<(u32, Rgba)> {
+    let mut marks: Vec<(u32, Rgba)> = Vec::new();
+    for m in &app.recite.mistakes {
+        let colour = if m.confirmed { MISTAKE } else { SUSPECTED };
+        marks.extend(m.word_ids.iter().map(|id| (*id, colour)));
+    }
+    if let Some(id) = app.spoken_word_id() {
+        // A word is marked once: being said now outranks an old mistake.
+        marks.retain(|(other, _)| *other != id);
+        marks.push((id, SPOKEN_WORD));
+    }
+    marks
 }
 
 /// Text fallback: the page's words as terminal text on a paper-coloured

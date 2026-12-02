@@ -99,6 +99,8 @@ impl App {
     }
 
     fn start_playing(&mut self, at: AyahRef) {
+        // The microphone would hear the reciter instead of the reader.
+        self.stop_recite();
         self.listen.state = PlayState::Starting;
         self.listen.at = at;
         self.listen.segments.clear();
@@ -216,8 +218,12 @@ impl App {
         self.spoken_position().map(|p| p.saturating_sub(1) as usize)
     }
 
-    /// Id of the word being recited, when it is in the selected ayah.
+    /// Id of the word being recited (by the reciter playing, or by the
+    /// reader), when it is in the selected ayah.
     pub fn spoken_word_id(&mut self) -> Option<u32> {
+        if let Some(id) = self.heard_word_id() {
+            return Some(id);
+        }
         let position = self.spoken_position()?;
         if self.listen.at != self.cur {
             return None;

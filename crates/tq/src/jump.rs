@@ -80,6 +80,9 @@ pub enum Command {
     SetPages { ltr: bool },
     /// `:reciter` lists the reciters to choose from.
     Reciter,
+    /// `:recite` starts or stops listening to the reader; `:recite test`
+    /// declares the passage from the selected ayah to the end of the surah.
+    Recite { test: bool },
     /// `:translation` opens the compare view; `:translation add` also opens
     /// the list of translations on offer.
     Translation { add: bool },
@@ -90,6 +93,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("q", "quit"),
     ("doctor", "check this terminal"),
     ("reciter", "choose a reciter"),
+    ("recite", "recite, and the page follows you"),
+    ("recite test", "test your memory from this ayah"),
     ("translation", "compare and choose translations"),
     ("translation add", "add a translation"),
     ("set gfx kitty", "pick a renderer"),
@@ -112,6 +117,11 @@ pub fn parse_command(input: &str) -> Option<Result<Command, String>> {
         "doctor" if rest.is_empty() => Some(Ok(Command::Doctor)),
         "help" if rest.is_empty() => Some(Ok(Command::Help)),
         "reciter" | "reciters" if rest.is_empty() => Some(Ok(Command::Reciter)),
+        "recite" => Some(match rest.as_slice() {
+            [] => Ok(Command::Recite { test: false }),
+            ["test"] => Ok(Command::Recite { test: true }),
+            _ => Err("try :recite or :recite test".to_string()),
+        }),
         "translation" | "translations" => Some(match rest.as_slice() {
             [] => Ok(Command::Translation { add: false }),
             ["add"] => Ok(Command::Translation { add: true }),

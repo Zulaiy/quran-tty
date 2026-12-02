@@ -19,6 +19,8 @@
 //! * [`jump`]: parsing of `2:255`, `p 293`, `j 15`, commands, fuzzy names.
 //! * [`history`], [`persist`], [`keymap`], [`doctor`], [`cli`]: jump list,
 //!   saved state, the key map shown by `?`, `tq doctor`, arguments.
+//! * [`listen`], [`audio`]: recitation timings and playback; [`recite`]:
+//!   following the reader's own recitation through the Tilawa helper.
 //! * [`demo`]: a synthetic mushaf and a box-drawing renderer for
 //!   development and tests (`tq --demo`).
 
@@ -34,6 +36,7 @@ pub mod listen;
 pub mod persist;
 pub mod pixels;
 pub mod probe;
+pub mod recite;
 pub mod setup;
 pub mod text;
 pub mod theme;

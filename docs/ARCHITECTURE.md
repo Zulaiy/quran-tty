@@ -88,3 +88,30 @@ that rectangle in device pixels (cells x cell pixel size), transmits it once
 under an image id, and places it. Moving the highlight or turning the page
 replaces the image under the same id. Fallbacks when the kitty protocol is
 missing: half-block characters, then plain text.
+
+## Reciting (the reader's own voice)
+
+Recognition is Tilawa (`@tilawa/core`), a TypeScript library, so it runs in
+a Node.js helper process rather than inside tq:
+
+```
+microphone ──s16le mono──▶ node helper.mjs ──JSON lines──▶ tq
+ (tq-audio::Mic)            (data/recite/)                  (recite.rs → App::recite_event)
+```
+
+- `tq-audio::capture` starts the recorder with its output wired straight to
+  the helper's stdin: a program (`parec`, `arecord`, `ffmpeg`, or
+  `TQ_MIC_COMMAND`) on Linux, the system input device on Windows and macOS.
+- `crates/tq/assets/recite/helper.mjs` is embedded in the binary and written
+  to `data/recite/` at each start, so app and helper always agree. Its
+  protocol is described at the top of that file. `package.json` beside it
+  pins the versions; `tq setup recite` runs `npm install` there and removes
+  the runtime's binaries for other operating systems.
+- `recite.rs` owns the processes and turns lines into `Event`s; the main
+  loop polls it every 40 ms. `app/recite.rs` is the state: found → jump,
+  then follow; mistakes suspected, confirmed or withdrawn.
+- Word numbers: Tilawa's word index within an ayah equals tq's word
+  position for every ayah except 37:130 (checked over all 6,236), which
+  `recite::local_word` adjusts.
+- Stopping closes the helper's stdin; it settles what it heard, prints
+  `end` and exits. Dropping the session kills both processes.

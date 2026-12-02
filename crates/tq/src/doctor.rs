@@ -54,6 +54,9 @@ pub struct Facts<'a> {
     pub page_fonts: Option<(usize, usize)>,
     /// What would play recitations, in words, and whether anything can.
     pub audio: Option<(String, bool)>,
+    /// Following the reader's recitation: where that stands, and whether
+    /// it is ready.
+    pub recite: Option<(String, bool)>,
     pub state_file: Option<&'a Path>,
 }
 
@@ -139,6 +142,10 @@ pub fn run(f: &Facts) -> Vec<Check> {
     if let Some((what, works)) = &f.audio {
         out.push(check(if *works { Mark::Ok } else { Mark::No }, "audio", what.clone()));
     }
+    if let Some((what, ready)) = &f.recite {
+        // Optional: not having it is no fault.
+        out.push(check(if *ready { Mark::Ok } else { Mark::Warn }, "recite", what.clone()));
+    }
     if let Some((path, exists)) = f.database {
         out.push(if exists {
             check(Mark::Ok, "database", format!("{} (found)", path.display()))
@@ -190,6 +197,7 @@ mod tests {
             probe: Probe::default(),
             page_fonts: None,
             audio: None,
+            recite: None,
             stdout_is_tty: true,
             selection: &selection,
             store: &store,
@@ -230,6 +238,7 @@ mod tests {
             probe: Probe::default(),
             page_fonts: None,
             audio: None,
+            recite: None,
             stdout_is_tty: false,
             selection: &selection,
             store: &store,

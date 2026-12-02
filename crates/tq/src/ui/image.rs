@@ -136,27 +136,43 @@ fn composed(app: &mut App, slot: u32, key: u64, make: impl FnOnce() -> Bitmap) -
 
 /// Colour of the patch behind the word being recited.
 pub const SPOKEN_WORD: Rgba = Rgba(0xE0, 0x96, 0x2A, 0x78);
+/// Behind a word the recogniser heard go wrong, and one it only suspects.
+pub const MISTAKE: Rgba = Rgba(0xD8, 0x3A, 0x3A, 0x70);
+pub const SUSPECTED: Rgba = Rgba(0xD8, 0x3A, 0x3A, 0x30);
 
-/// `img` with the word `word_id` marked, and the key of those pixels. The
-/// marked copy is kept per slot, so a word is drawn once however many
-/// frames show it. Without a box for the word, `None`.
-pub fn marked(app: &mut App, slot: u32, key: u64, img: &Rendered, word_id: u32) -> Option<(Rc<Bitmap>, u64)> {
-    let rect = img.words.iter().find(|b| b.word_id == word_id)?.rect;
-    let key = mix(key, &[word_id as u64, 0x5350_4f4b]);
+/// `img` with the given words marked, and the key of those pixels. The
+/// marked copy is kept per slot, so a mark is drawn once however many
+/// frames show it. When none of the words is in the image, `None`.
+pub fn marked(app: &mut App, slot: u32, key: u64, img: &Rendered, marks: &[(u32, Rgba)]) -> Option<(Rc<Bitmap>, u64)> {
+    let found: Vec<(tq_core::Rect, Rgba)> = marks
+        .iter()
+        .filter_map(|(id, colour)| img.words.iter().find(|b| b.word_id == *id).map(|b| (b.rect, *colour)))
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let mut parts = vec![0x5350_4f4b];
+    for (id, colour) in marks {
+        parts.push(*id as u64);
+        parts.push(u32::from_be_bytes([colour.0, colour.1, colour.2, colour.3]) as u64);
+    }
+    let key = mix(key, &parts);
     // A cache entry of its own, apart from the slot's cropped bitmap.
     let bitmap = composed(app, slot | 0x4000_0000, key, || {
         let mut copy = img.bitmap.clone();
-        // The box is as tall as the line slot; the patch hugs the word.
-        let trim = rect.h / 7;
-        pixels::tint_rect(
-            &mut copy,
-            rect.x.saturating_sub(2),
-            rect.y + trim,
-            rect.w + 4,
-            rect.h.saturating_sub(trim * 2),
-            rect.h / 5,
-            SPOKEN_WORD,
-        );
+        for (rect, colour) in &found {
+            // The box is as tall as the line slot; the patch hugs the word.
+            let trim = rect.h / 7;
+            pixels::tint_rect(
+                &mut copy,
+                rect.x.saturating_sub(2),
+                rect.y + trim,
+                rect.w + 4,
+                rect.h.saturating_sub(trim * 2),
+                rect.h / 5,
+                *colour,
+            );
+        }
         copy
     });
     Some((bitmap, key))

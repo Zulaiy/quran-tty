@@ -117,6 +117,11 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         chrome_spec.status.chip_bg = theme::CHIP_LISTEN;
         chrome_spec.status.info = label;
     }
+    if let Some(label) = app.recite_label() {
+        chrome_spec.status.chip = "RECITE";
+        chrome_spec.status.chip_bg = theme::CHIP_RECITE;
+        chrome_spec.status.info = label;
+    }
     let pending = pending_label(app);
     if !pending.is_empty() {
         chrome_spec.status.right = pending;

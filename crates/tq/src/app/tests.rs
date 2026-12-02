@@ -828,7 +828,7 @@ fn key_releases_are_ignored() {
 #[test]
 fn keys_for_features_not_built_say_so() {
     let mut app = demo_app();
-    for k in ['t', 'r', '[', 'H'] {
+    for k in ['t', '*', '[', 'H'] {
         keys(&mut app, &k.to_string());
         assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
         assert_eq!(app.cur, r(1, 1));
@@ -1225,4 +1225,226 @@ fn choosing_a_reciter_is_remembered_and_restarts_what_plays() {
     enter(&mut app);
     app.reciters_loaded(Err(anyhow::anyhow!("offline")));
     assert!(matches!(&app.overlay, Overlay::Reciters(r) if matches!(&r.loaded, Some(Err(e)) if e.contains("offline"))));
+}
+
+// -- reciting -----------------------------------------------------------------
+
+use crate::recite::{Event as Heard, Place, Verdict};
+
+fn heard_at(place: Place, s: u16, a: u16, word: u16) -> Heard {
+    Heard::Position { place, at: r(s, a), word }
+}
+
+fn check(id: &str, verdict: Verdict, class: &str, s: u16, a: u16, word: u16) -> Heard {
+    Heard::Check { id: id.into(), verdict, class: class.into(), at: r(s, a), word }
+}
+
+/// `r` pressed and the recogniser loaded.
+fn reciting_app() -> App {
+    let mut app = demo_app();
+    keys(&mut app, "r");
+    assert_eq!(app.take_effects(), vec![Effect::StartRecite { passage: None }]);
+    app.recite_started("test mic".into());
+    app.recite_event(Heard::Ready { model: "m".into() });
+    app
+}
+
+#[test]
+fn r_starts_listening_and_shows_how_loading_goes() {
+    let mut app = demo_app();
+    keys(&mut app, "r");
+    assert_eq!(app.recite.state, ReciteState::Starting);
+    assert_eq!(app.take_effects(), vec![Effect::StartRecite { passage: None }]);
+    assert_eq!(app.recite_label().unwrap(), "… loading the recogniser");
+    app.recite_event(Heard::Progress { stage: "model".into(), fraction: 0.4 });
+    assert_eq!(app.recite_label().unwrap(), "… fetching the model 40%");
+    app.recite_event(Heard::Progress { stage: "warmup".into(), fraction: 0.5 });
+    assert_eq!(app.recite_label().unwrap(), "… loading the recogniser");
+    // A position before the recogniser says it is ready is not acted on.
+    app.recite_event(heard_at(Place::Locked, 2, 3, 1));
+    assert_eq!(app.cur, r(1, 1));
+    app.recite_event(Heard::Ready { model: "m".into() });
+    assert_eq!(app.recite.state, ReciteState::Listening);
+    assert!(app.recite_label().unwrap().starts_with("● listening"));
+}
+
+#[test]
+fn being_found_jumps_and_then_the_page_follows() {
+    let mut app = reciting_app();
+    app.recite_event(heard_at(Place::Acquiring, 0, 0, 0));
+    assert_eq!((app.cur, app.recite.state), (r(1, 1), ReciteState::Listening));
+
+    // Found: a jump, so ctrl-o goes back to where the reader was.
+    app.recite_event(heard_at(Place::Locked, 2, 3, 2));
+    assert_eq!((app.cur, app.recite.state), (r(2, 3), ReciteState::Following));
+    assert_eq!(app.word, 1, "the word cursor is on the word heard");
+    assert_eq!(app.recite_label().unwrap(), "● following 2:3 · word 2");
+    let page = app.page;
+    assert_eq!(page, app.ayah_data(r(2, 3)).unwrap().page);
+    assert!(app.spoken_word_id().is_some(), "the word is marked on the page");
+
+    // On to the next ayah: followed, but not another history entry.
+    app.recite_event(heard_at(Place::Locked, 2, 4, 1));
+    assert_eq!(app.cur, r(2, 4));
+    ctrl(&mut app, 'o');
+    assert_eq!(app.cur, r(1, 1), "one jump back returns to the start");
+}
+
+#[test]
+fn unsure_or_lost_does_not_move_the_page() {
+    let mut app = reciting_app();
+    app.recite_event(heard_at(Place::Locked, 2, 3, 2));
+    app.recite_event(heard_at(Place::Ambiguous, 3, 1, 1));
+    assert_eq!((app.cur, app.recite.state), (r(2, 3), ReciteState::Following));
+    app.recite_event(heard_at(Place::Acquiring, 0, 0, 0));
+    assert_eq!(app.recite.state, ReciteState::Following, "found once, a pause is not starting over");
+    app.recite_event(heard_at(Place::Lost, 0, 0, 0));
+    assert_eq!((app.cur, app.recite.state), (r(2, 3), ReciteState::Lost));
+    assert_eq!(app.spoken_word_id(), None, "no word is marked while lost");
+    assert!(app.recite_label().unwrap().contains("lost the place"));
+    // An ayah the mushaf does not have is reported, not followed.
+    app.recite_event(heard_at(Place::Locked, 200, 1, 1));
+    assert!(is_error(&app));
+    assert_eq!(app.cur, r(2, 3));
+}
+
+#[test]
+fn mistakes_are_suspected_confirmed_and_withdrawn() {
+    let mut app = reciting_app();
+    app.recite_event(heard_at(Place::Locked, 1, 2, 1));
+    app.recite_event(check("a", Verdict::Suspected, "wrong_word", 1, 2, 2));
+    assert_eq!(app.recite.mistakes.len(), 1);
+    assert!(!app.recite.mistakes[0].confirmed);
+    assert_eq!(app.recite.mistakes[0].word_ids.len(), 1);
+    assert_eq!(app.recite.confirmed(), 0);
+    assert!(!app.recite_label().unwrap().contains("mistake"));
+
+    app.recite_event(check("a", Verdict::Confirmed, "wrong_word", 1, 2, 2));
+    assert_eq!(app.recite.mistakes.len(), 1, "the same finding, now confirmed");
+    assert!(app.recite.mistakes[0].confirmed);
+    assert!(app.recite_label().unwrap().ends_with("· 1 mistake"));
+    assert_eq!(app.recite.mistakes[0].label(), "wrong word");
+
+    // The reciter went back and said it right.
+    app.recite_event(check("b", Verdict::Suspected, "omitted_word", 1, 2, 3));
+    app.recite_event(check("b", Verdict::Resolved, "omitted_word", 1, 2, 3));
+    assert_eq!(app.recite.mistakes.len(), 1);
+
+    // A skipped passage marks the rest of that ayah.
+    app.recite_event(check("c", Verdict::Confirmed, "skipped_passage", 1, 3, 1));
+    let words = app.word_count(r(1, 3));
+    assert!(words > 1);
+    assert_eq!(app.recite.mistakes[1].word_ids.len(), words);
+    assert_eq!(app.recite.mistakes[1].label(), "skipped");
+    assert!(app.recite_label().unwrap().ends_with("· 2 mistakes"));
+}
+
+#[test]
+fn r_again_stops_and_the_summary_stays() {
+    let mut app = reciting_app();
+    app.recite_event(heard_at(Place::Locked, 1, 2, 1));
+    app.recite_event(check("a", Verdict::Confirmed, "wrong_word", 1, 2, 2));
+    keys(&mut app, "r");
+    assert_eq!(app.recite.state, ReciteState::Finishing);
+    assert_eq!(app.take_effects(), vec![Effect::StopRecite]);
+    // Pressing again while it finishes does nothing.
+    keys(&mut app, "r");
+    assert!(app.take_effects().is_empty());
+    // The last sounds can still be judged, but the page stays put.
+    app.recite_event(heard_at(Place::Locked, 2, 1, 1));
+    assert_eq!(app.cur, r(1, 2));
+    app.recite_event(check("z", Verdict::Confirmed, "omitted_word", 1, 2, 3));
+    app.recite_event(Heard::End { mistakes: 2 });
+    assert_eq!(app.recite.state, ReciteState::Off);
+    assert_eq!(message(&app), "stopped listening: 2 mistakes heard");
+    assert_eq!(app.recite.mistakes.len(), 2, "what was heard stays to be read");
+    assert_eq!(app.recite_label(), None);
+    // The pipe closing afterwards is expected.
+    app.recite_event(Heard::Closed);
+    assert!(!is_error(&app));
+    // A new start clears the list.
+    keys(&mut app, "r");
+    assert!(app.recite.mistakes.is_empty());
+}
+
+#[test]
+fn stopping_before_anything_was_recognised_says_so() {
+    let mut app = reciting_app();
+    keys(&mut app, "r");
+    app.recite_event(Heard::End { mistakes: 0 });
+    assert_eq!(message(&app), "stopped listening: the recitation was not recognised");
+    let mut app = reciting_app();
+    app.recite_event(heard_at(Place::Locked, 1, 2, 1));
+    keys(&mut app, "r");
+    app.recite_event(Heard::End { mistakes: 0 });
+    assert_eq!(message(&app), "stopped listening: no mistakes heard");
+}
+
+#[test]
+fn failures_end_the_session_with_a_message() {
+    let mut app = demo_app();
+    keys(&mut app, "r");
+    app.recite_failed("reciting is not set up: run `tq setup recite`");
+    assert_eq!(app.recite.state, ReciteState::Off);
+    assert!(is_error(&app));
+    assert_eq!(message(&app), "cannot listen: reciting is not set up: run `tq setup recite`");
+
+    let mut app = reciting_app();
+    app.recite_event(Heard::Error("model file is damaged".into()));
+    assert_eq!(message(&app), "cannot listen: model file is damaged");
+    assert_eq!(app.recite.state, ReciteState::Off);
+
+    // The helper dying without a word.
+    let mut app = reciting_app();
+    app.recite_event(Heard::Closed);
+    assert!(is_error(&app));
+    assert!(message(&app).contains("stopped unexpectedly"));
+    // Events after the end are ignored.
+    app.recite_event(heard_at(Place::Locked, 2, 3, 1));
+    assert_eq!(app.cur, r(1, 1));
+}
+
+#[test]
+fn listening_and_playing_take_turns() {
+    // Playing stops the microphone.
+    let mut app = reciting_app();
+    keys(&mut app, " ");
+    assert_eq!(app.recite.state, ReciteState::Finishing);
+    let effects = app.take_effects();
+    assert!(effects.contains(&Effect::StopRecite), "{effects:?}");
+    assert!(effects.iter().any(|e| matches!(e, Effect::PlayAyah { .. })), "{effects:?}");
+
+    // Reciting stops the player.
+    let mut app = demo_app();
+    keys(&mut app, " ");
+    app.take_effects();
+    app.audio_started(r(1, 1), vec![], None, "test".into());
+    keys(&mut app, "r");
+    assert_eq!(app.listen.state, PlayState::Stopped);
+    assert_eq!(app.take_effects(), vec![Effect::StopAudio, Effect::StartRecite { passage: None }]);
+}
+
+#[test]
+fn recite_commands_start_stop_and_test() {
+    let mut app = demo_app();
+    keys(&mut app, ":recite");
+    enter(&mut app);
+    assert_eq!(app.take_effects(), vec![Effect::StartRecite { passage: None }]);
+    keys(&mut app, ":recite");
+    enter(&mut app);
+    assert_eq!(app.take_effects(), vec![Effect::StopRecite]);
+
+    // A test covers the selected ayah to the end of its surah.
+    let mut app = demo_app();
+    keys(&mut app, "jj:recite test");
+    enter(&mut app);
+    let last = app.surah(1).unwrap().ayah_count;
+    assert_eq!(app.take_effects(), vec![Effect::StartRecite { passage: Some((1, 3, last)) }]);
+    app.recite_event(Heard::Ready { model: "m".into() });
+    assert!(app.recite_label().unwrap().contains(&format!("test 1:3–{last}")));
+
+    keys(&mut app, ":recite now");
+    enter(&mut app);
+    assert!(is_error(&app));
+    assert_eq!(message(&app), "try :recite or :recite test");
 }

@@ -18,7 +18,9 @@ pub use anyhow::Result;
 mod external;
 #[cfg(any(windows, target_os = "macos"))]
 mod builtin;
+pub mod capture;
 
+pub use capture::{Capture, Mic};
 pub use external::{ExternalPlayer, Program};
 
 /// One sound file at a time.
@@ -67,11 +69,12 @@ impl Available {
     }
 }
 
-/// Find `name` (or `name.exe`) on `PATH`.
+/// Find `name` on `PATH`, with the usual Windows extensions tried too.
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
-        for file in [name.to_string(), format!("{name}.exe")] {
+        // On Windows, tools such as npm are `.cmd` wrappers.
+        for file in [name.to_string(), format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat")] {
             let candidate = dir.join(file);
             if candidate.is_file() {
                 return Some(candidate);

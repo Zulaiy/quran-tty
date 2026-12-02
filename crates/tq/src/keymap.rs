@@ -43,7 +43,7 @@ pub const READ: KeyGroup = KeyGroup {
         k("w  b", "next / previous word"),
         k("T", "compare translations"),
         soon("t", "tafsir"),
-        soon("r", "ayahs sharing this root"),
+        soon("*", "ayahs sharing this root"),
         k("m", "mark this ayah"),
         k("'", "jump to a mark"),
         k("y  Y", "copy ref / ayah text"),
@@ -57,6 +57,7 @@ pub const LISTEN: KeyGroup = KeyGroup {
     keys: &[
         k("space", "play / pause"),
         k("R", "repeat this ayah"),
+        k("r", "recite: tq follows along"),
         soon("[  ]", "slower / faster"),
         soon("H", "hide upcoming words"),
     ],
@@ -66,6 +67,7 @@ pub const COMMANDS: KeyGroup = KeyGroup {
     title: "COMMANDS",
     keys: &[
         k(":reciter", "choose a reciter"),
+        k(":recite test", "test your memory"),
         k(":translation", "switch or add one"),
         k(":set gfx", "pick a renderer"),
         k(":doctor", "check this terminal"),

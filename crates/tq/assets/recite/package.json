@@ -1,0 +1,10 @@
+{
+  "name": "tq-recite-helper",
+  "private": true,
+  "type": "module",
+  "description": "Runs Tilawa for tq: follows a reciter and flags mistakes, on this machine.",
+  "dependencies": {
+    "@tilawa/core": "2.0.1",
+    "onnxruntime-node": "1.31.1"
+  }
+}

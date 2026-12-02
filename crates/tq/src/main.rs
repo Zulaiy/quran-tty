@@ -144,6 +144,12 @@ fn doctor_report(
             let found = tq_audio::available();
             Some((found.describe(), found != tq_audio::Available::Nothing))
         },
+        recite: {
+            let status = tq::recite::status(&cli::data_dir());
+            let (mic, mic_ok) = tq_audio::Mic::describe_available();
+            let ready = status.ready() && mic_ok;
+            Some((if status.ready() { format!("{} · microphone: {mic}", status.describe()) } else { status.describe() }, ready))
+        },
         selection,
         store,
         demo,
@@ -185,6 +191,13 @@ fn run(args: Args) -> Result<()> {
         let live = out.is_terminal();
         let ok = setup::run(&cli::data_dir(), &setup::Http::new(), &mut out, live)?;
         if !ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
+    if args.action == Action::SetupRecite {
+        let mut out = io::stdout();
+        if !tq::recite::setup(&cli::data_dir(), &mut out)? {
             std::process::exit(1);
         }
         return Ok(());
@@ -245,6 +258,8 @@ fn run(args: Args) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
 
     let mut audio = tq::audio::Session::new(&cli::data_dir());
+    // The reader's own recitation being listened to, if any.
+    let mut reciting: Option<tq::recite::Session> = None;
     let result = (|| -> Result<()> {
         let mut title = String::new();
         // Whether anything changed since the last frame was drawn.
@@ -266,7 +281,7 @@ fn run(args: Args) -> Result<()> {
             // key does not cost one frame per repeat.
             // While a recitation plays, wake up regularly to follow it.
             let listening = matches!(app.listen.state, PlayState::Playing);
-            let mut next = if !listening || event::poll(Duration::from_millis(40))? {
+            let mut next = if !(listening || reciting.is_some()) || event::poll(Duration::from_millis(40))? {
                 Some(event::read()?)
             } else {
                 None
@@ -278,6 +293,17 @@ fn run(args: Args) -> Result<()> {
                 if audio.finished() {
                     app.audio_finished();
                     dirty = true;
+                }
+            }
+            if let Some(session) = &mut reciting {
+                let mut closed = false;
+                for heard in session.poll() {
+                    closed |= heard == tq::recite::Event::Closed;
+                    app.recite_event(heard);
+                    dirty = true;
+                }
+                if closed {
+                    reciting = None;
                 }
             }
             while let Some(ev) = next.take() {
@@ -352,6 +378,23 @@ fn run(args: Args) -> Result<()> {
                         let result = audio.reciters();
                         app.reciters_loaded(result);
                     }
+                    Effect::StartRecite { passage } => {
+                        // Show "loading" before Node.js is looked for.
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        match tq::recite::Session::start(&cli::data_dir(), passage) {
+                            Ok(session) => {
+                                app.recite_started(session.mic.clone());
+                                reciting = Some(session);
+                            }
+                            Err(e) => app.recite_failed(format!("{e:#}")),
+                        }
+                    }
+                    Effect::StopRecite => match &mut reciting {
+                        Some(session) => session.stop(),
+                        // Nothing is running: say so, so the app is not left waiting.
+                        None => app.recite_event(tq::recite::Event::End { mistakes: 0 }),
+                    },
                     Effect::SetGfx(kind) => {
                         app.hide_images(terminal.backend_mut())?;
                         let (graphics, sel) = gfx::select(Some(kind), &env, cell_px(probe.cell_px));
@@ -404,7 +447,7 @@ fn main() {
     match args.action {
         Action::Help => println!("{}", cli::USAGE),
         Action::Version => println!("tq {}", env!("CARGO_PKG_VERSION")),
-        Action::Read | Action::Doctor | Action::Setup => {
+        Action::Read | Action::Doctor | Action::Setup | Action::SetupRecite => {
             if let Err(e) = run(args) {
                 eprintln!("tq: {e:#}");
                 std::process::exit(1);

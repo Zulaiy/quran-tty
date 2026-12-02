@@ -17,6 +17,7 @@ USAGE
     tq 2:255           open at an ayah
     tq --page 42       open at a mushaf page
     tq setup           fetch the mushaf page fonts (once)
+    tq setup recite    install what follows your own recitation (needs Node.js)
     tq doctor          check this terminal and the data
 
 OPTIONS
@@ -34,6 +35,8 @@ pub enum Action {
     Read,
     Doctor,
     Setup,
+    /// `tq setup recite`
+    SetupRecite,
     Help,
     Version,
 }
@@ -91,6 +94,7 @@ where
                 let v = value(name, inline, &mut it)?;
                 out.theme = Some(PageTheme::parse(&v).ok_or_else(|| format!("--theme is cream or night, got \"{v}\""))?);
             }
+            "recite" if out.action == Action::Setup => out.action = Action::SetupRecite,
             other if other.starts_with('-') => return Err(format!("unknown option {other}")),
             other => {
                 let at: AyahRef =

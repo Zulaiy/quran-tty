@@ -26,12 +26,14 @@ use crate::translations::CatalogueItem;
 pub(crate) mod palette;
 mod compare;
 mod listen;
+mod recite;
 mod search;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use compare::{Catalogue, CatalogueStatus};
 pub use listen::{Listen, PlayState, Reciters, Repeat};
+pub use recite::{Mistake, Recite, ReciteState};
 pub use palette::{Action, Palette, PaletteRow, Section};
 pub use search::SearchState;
 
@@ -113,6 +115,13 @@ pub enum Effect {
     StopAudio,
     /// Fetch the reciters on offer; answer with [`App::reciters_loaded`].
     FetchReciters,
+    /// Listen to the reader recite; answer with [`App::recite_started`] or
+    /// [`App::recite_failed`], then pass on what is heard with
+    /// [`App::recite_event`]. With a passage (surah, first ayah, last
+    /// ayah) the reader has said what they will recite.
+    StartRecite { passage: Option<(u16, u16, u16)> },
+    /// Stop recording; the recogniser then finishes and says so.
+    StopRecite,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -185,6 +194,8 @@ pub struct App {
     pub(crate) removing: Option<String>,
     /// Recitation: what is playing and how.
     pub listen: Listen,
+    /// The reader's own recitation: what is heard.
+    pub recite: Recite,
 
     // Data caches (the store may hit a database on every call).
     pages: HashMap<PageNo, Rc<Page>>,
@@ -244,6 +255,7 @@ impl App {
                 reciter: opts.saved.reciter.clone().unwrap_or_else(|| Listen::default().reciter),
                 ..Listen::default()
             },
+            recite: Recite::default(),
             pages: HashMap::new(),
             ayahs: HashMap::new(),
             words: HashMap::new(),
@@ -722,6 +734,8 @@ impl App {
             Command::Quit => self.quit = true,
             Command::Doctor => self.overlay = Overlay::Doctor,
             Command::Reciter => self.open_reciters(),
+            Command::Recite { test: false } => self.toggle_recite(),
+            Command::Recite { test: true } => self.start_recite_test(),
             Command::Translation { add } => {
                 self.open_compare();
                 if *add {
@@ -982,6 +996,10 @@ impl App {
                 Ok(())
             }
             (KeyCode::Char('r'), _) => {
+                self.toggle_recite();
+                Ok(())
+            }
+            (KeyCode::Char('*'), _) => {
                 self.unavailable("root data is");
                 Ok(())
             }

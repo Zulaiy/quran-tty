@@ -159,7 +159,7 @@ fn reader_three_panes_at_160x45() {
     assert!(status.ends_with(" gfx blocks ✓ "), "{status:?}");
     assert!(status.contains("Demo data"), "{status:?}");
     let hints = hint_row(&rows);
-    assert!(hints.starts_with(" j/k ayah  h/l page  / search  : jump  v study  space play  m mark"), "{hints:?}");
+    assert!(hints.starts_with(" j/k ayah  h/l page  / search  : jump  v study  space play  r recite  m mark"), "{hints:?}");
     assert!(hints.ends_with("? help "), "{hints:?}");
     for landmark in ["SURAHS 12", "AYAH 1:5", "Thee do we serve and Thee do", "TRANSLITERATION", "Iyyāka naʿbudu wa iyyāka nastaʿīn", "REVELATION", "Meccan", "JUZ · HIZB", "1 · 1", "PAGE", "WORDS", "BOOKMARKS"] {
         assert_has(&rows, landmark);
@@ -437,7 +437,7 @@ fn palette_empty_states_and_commands() {
     let buf = render(&mut app, 160, 45);
     dump("palette-empty", &buf);
     let r = rows(&buf);
-    assert_has(&r, "24 matches");
+    assert_has(&r, "26 matches");
     assert_has(&r, "SURAHS");
     assert_has(&r, "Yūsuf");
     assert_has(&r, "COMMANDS");
@@ -666,6 +666,7 @@ fn marks_and_doctor_overlays() {
         probe: Default::default(),
         page_fonts: None,
         audio: None,
+        recite: None,
         stdout_is_tty: true,
         selection: &selection,
         store: &DemoStore::new(),
@@ -1178,4 +1179,129 @@ fn reciters_popup_in_every_state() {
     for (w, h) in [(1, 1), (20, 5), (30, 9)] {
         render(&mut app, w, h);
     }
+}
+
+// -- reciting -----------------------------------------------------------------
+
+use crate::recite::{Event as Heard, Place, Verdict};
+
+fn reciting_app(gfx: Box<dyn Graphics>) -> App {
+    let mut app = reader_app(gfx);
+    keys(&mut app, "r");
+    app.take_effects();
+    app.recite_started("test mic".into());
+    app.recite_event(Heard::Ready { model: "m".into() });
+    app
+}
+
+#[test]
+fn the_status_bar_and_panel_show_the_recitation() {
+    for (w, h) in SIZES {
+        let mut app = reciting_app(Box::new(HalfBlocks::new(None)));
+        let buf = render(&mut app, w, h);
+        let r = rows(&buf);
+        let status = status_row(&r);
+        assert!(status.starts_with(" RECITE "), "{status:?}");
+        assert_eq!(buf[(1, h - 1)].bg, theme::CHIP_RECITE);
+
+        app.recite_event(Heard::Position { place: Place::Locked, at: AyahRef::new(1, 6), word: 2 });
+        app.recite_event(Heard::Check {
+            id: "a".into(),
+            verdict: Verdict::Confirmed,
+            class: "skipped_passage".into(),
+            at: AyahRef::new(1, 5),
+            word: 1,
+        });
+        app.recite_event(Heard::Check {
+            id: "b".into(),
+            verdict: Verdict::Suspected,
+            class: "wrong_word".into(),
+            at: AyahRef::new(1, 6),
+            word: 1,
+        });
+        let buf = render(&mut app, w, h);
+        dump("reciting", &buf);
+        let r = rows(&buf);
+        assert!(status_row(&r).contains("● following 1:6"), "{:?}", status_row(&r));
+    }
+    let mut app = reciting_app(Box::new(HalfBlocks::new(None)));
+    app.recite_event(Heard::Position { place: Place::Locked, at: AyahRef::new(1, 6), word: 2 });
+    app.recite_event(Heard::Check {
+        id: "a".into(),
+        verdict: Verdict::Confirmed,
+        class: "skipped_passage".into(),
+        at: AyahRef::new(1, 5),
+        word: 1,
+    });
+    app.recite_event(Heard::Check {
+        id: "b".into(),
+        verdict: Verdict::Suspected,
+        class: "wrong_word".into(),
+        at: AyahRef::new(1, 6),
+        word: 1,
+    });
+    let buf = render(&mut app, 160, 45);
+    let r = rows(&buf);
+    assert!(status_row(&r).contains("● following 1:6 · word 2 · 1 mistake"), "{:?}", status_row(&r));
+    for landmark in ["YOUR RECITATION", "following you", "1:5:1  skipped", "1:6:1  wrong word ?", "BOOKMARKS"] {
+        assert_has(&r, landmark);
+    }
+    assert_styled(&buf, "1:5:1  skipped", theme::ERROR, theme::BG);
+
+    // Stopped: the list stays, with how to listen again.
+    keys(&mut app, "r");
+    app.recite_event(Heard::End { mistakes: 1 });
+    let r = rows(&render(&mut app, 160, 45));
+    assert!(status_row(&r).starts_with(" PAGE "));
+    assert_has(&r, "stopped listening: 1 mistake heard");
+    assert_has(&r, "1:5:1  skipped");
+    assert_has(&r, "r listens again");
+}
+
+#[test]
+fn mistakes_are_marked_on_the_page() {
+    let (rec, _ops) = Recorder::new((10, 20));
+    let mut app = reciting_app(Box::new(rec));
+    render(&mut app, 160, 45);
+    let base = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE).unwrap().clone();
+    let ink = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE_INK).unwrap().key;
+    let (plain, ink_before) = (base(&app), ink(&app));
+
+    // A suspected mistake in another ayah of the page tints the bottom layer.
+    app.recite_event(Heard::Check {
+        id: "a".into(),
+        verdict: Verdict::Suspected,
+        class: "wrong_word".into(),
+        at: AyahRef::new(1, 6),
+        word: 1,
+    });
+    render(&mut app, 160, 45);
+    let suspected = base(&app);
+    assert_ne!(suspected.key, plain.key);
+    assert_ne!(suspected.bitmap.data, plain.bitmap.data);
+    assert_eq!(ink(&app), ink_before, "the ink layer is untouched");
+
+    // Confirmed: a stronger mark, so different pixels again.
+    app.recite_event(Heard::Check {
+        id: "a".into(),
+        verdict: Verdict::Confirmed,
+        class: "wrong_word".into(),
+        at: AyahRef::new(1, 6),
+        word: 1,
+    });
+    render(&mut app, 160, 45);
+    let confirmed = base(&app);
+    assert_ne!(confirmed.key, suspected.key);
+    assert_ne!(confirmed.bitmap.data, suspected.bitmap.data);
+
+    // Withdrawn: the plain page is back.
+    app.recite_event(Heard::Check {
+        id: "a".into(),
+        verdict: Verdict::Resolved,
+        class: "wrong_word".into(),
+        at: AyahRef::new(1, 6),
+        word: 1,
+    });
+    render(&mut app, 160, 45);
+    assert_eq!(base(&app).key, plain.key);
 }

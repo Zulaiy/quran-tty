@@ -68,6 +68,8 @@ tq --demo          built-in demo data, no downloads needed
 | `space` | play / pause the recitation from the selected ayah |
 | `R` | repeat the ayah |
 | `:reciter` | choose a reciter |
+| `r` | recite yourself: tq finds where you are and follows (see below) |
+| `:recite test` | test your memory from the selected ayah |
 | `m` `'` | mark an ayah / jump to a mark |
 | `y` | copy the reference |
 | `c` | cream / night page |
@@ -90,6 +92,36 @@ forces a choice: `builtin`, `mpv` or `ffplay`.
 Recordings and word timings come from quran.com when first needed and are
 kept under `data/audio/`, so a surah heard once plays offline.
 
+## Reciting
+
+Press `r` and recite. tq works out where in the Quran you are, opens that
+page and follows you word by word. If you skip a passage or say a word
+wrongly, the words are marked red on the page and listed beside it; press
+`r` again to stop and get the count. `:recite test` is the same with the
+passage declared first: from the selected ayah to the end of its surah.
+
+The recognition is [Tilawa](https://github.com/yazinsai/tilawa), which runs
+on your machine. Your voice is not sent anywhere. It needs Node.js 20.12 or
+newer and a one-time install:
+
+```sh
+tq setup recite     # about 110 MB under data/recite/: packages and a 25 MB model
+```
+
+The microphone is the system's input device on Windows and macOS. On Linux
+(including WSL) tq records with `parec`, `arecord` or `ffmpeg`, whichever it
+finds. `tq doctor` shows a `recite` line saying what is ready.
+`TQ_MIC_COMMAND` replaces the recorder with any command that writes mono
+16-bit PCM to its output (`TQ_MIC_RATE` gives its sample rate, 16000 unless
+set); that is also how to feed a recording in for a trial:
+
+```sh
+TQ_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16000 -f s16le -" tq
+```
+
+Playing a recitation and listening to yours take turns: starting one stops
+the other.
+
 ## What is inside
 
 | Crate | Job |
@@ -98,7 +130,7 @@ kept under `data/audio/`, so a surah heard once plays offline.
 | `tq-kitty` | The kitty graphics protocol: encode, chunk, place, delete, parse replies |
 | `tq-data` | Reads `data/tq.db`: text, page layout, translation, search |
 | `tq-render` | Draws a page or an ayah to pixels |
-| `tq-audio` | Plays a sound file: system audio, or mpv / ffplay |
+| `tq-audio` | Plays a sound file (system audio, or mpv / ffplay) and records the microphone |
 | `tq` | The app |
 
 `docs/ARCHITECTURE.md` describes how they fit; `docs/DATA.md` describes the
@@ -118,6 +150,10 @@ the original sources to your machine:
   quran.com API when you add one (`T`, then `a`), into `data/user.db` on your
   machine. Their licences vary; check a translation's own terms before
   sharing it.
+- Recitation recognition: Tilawa (`@tilawa/core`, MIT) and its model
+  (weights CC BY 4.0), installed by `tq setup recite` from npm and
+  tilawa.dev; `crates/tq/assets/recite/helper.mjs` is the small script tq
+  runs it through.
 - Fallback font: Amiri Quran (SIL OFL 1.1). This one is in the repository
   (`crates/tq/assets/`) and inside the binary.
 
