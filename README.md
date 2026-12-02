@@ -233,3 +233,12 @@ The last command runs quran-tty in a pretend kitty terminal, decodes the images 
 sends, and writes what the screen would show. It needs `pyte` and `Pillow`.
 `SHOT_TERMINAL=plain|wsl|silent` makes the pretend terminal behave like other
 kinds, to check how quran-tty detects them.
+
+## CI
+
+Every push to `main` and every pull request is built and tested on Linux,
+Windows and macOS by GitHub Actions (`.github/workflows/ci.yml`). Each run
+also builds `qtty` in release mode on all three and keeps it for 30 days:
+open the run under the repository's **Actions** tab and, under *Artifacts*,
+download `qtty-windows-x86_64` (holds `qtty.exe`), `qtty-linux-x86_64` or
+`qtty-macos-arm64`. On Linux and macOS, run `chmod +x qtty` after unpacking.

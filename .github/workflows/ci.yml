@@ -1,0 +1,92 @@
+# Builds and tests quran-tty on Linux, Windows and macOS, lints once on Linux,
+# and uploads a release build of `qtty` from each system as an artifact.
+#
+# The repository is private, so minutes are billed (Windows x2, macOS x10).
+# Everything for one system happens in one job so nothing is set up twice,
+# dependencies are cached, superseded runs are cancelled, and changes that
+# only touch documentation do not start a run.
+#
+# Nothing under `data/` exists here (it is not in git); tests that need the
+# real database or the page fonts print SKIPPED and pass.
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "NOTICE"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "LICENSE", "NOTICE"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: 0
+  # Debug info is never looked at here; leaving it out makes the test build
+  # quicker and the cache smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  build:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    # A stuck job would otherwise run for six hours.
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux
+            os: ubuntu-latest
+            artifact: qtty-linux-x86_64
+            binary: target/release/qtty
+            timeout: 30
+          - name: Windows
+            os: windows-latest
+            artifact: qtty-windows-x86_64
+            binary: target/release/qtty.exe
+            timeout: 45
+          - name: macOS
+            os: macos-latest
+            artifact: qtty-macos-arm64
+            binary: target/release/qtty
+            timeout: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          # Compiled dependencies are worth keeping even when a test fails.
+          cache-on-failure: true
+
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # Once is enough; the lints do not depend on the system.
+      - name: Clippy
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Build qtty (release)
+        run: cargo build --release -p quran-tty --locked
+
+      - name: Upload qtty
+        uses: actions/upload-artifact@v6
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.binary }}
+          if-no-files-found: error
+          retention-days: 30
