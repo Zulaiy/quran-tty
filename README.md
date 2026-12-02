@@ -12,7 +12,36 @@ one.
 
 The project is quran-tty; the command you type is `qtty`.
 
-## Get it running
+## Install
+
+On Linux, macOS or WSL, one command builds `qtty`, builds the Quran
+database and fetches the page fonts (about five minutes in all):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Zulaiy/quran-tty/main/install.sh | sh
+```
+
+While the repository is private that address needs your GitHub sign-in.
+With the GitHub CLI signed in (`gh auth login`, then `gh auth setup-git`):
+
+```sh
+gh api repos/Zulaiy/quran-tty/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
+```
+
+It needs git, Rust (from rustup.rs), a C compiler and Python 3. It does not
+use sudo: the command goes into cargo's bin folder and the data into
+`~/.local/share/quran-tty`. To remove it again:
+
+```sh
+sh install.sh --uninstall           # the command only
+sh install.sh --uninstall --purge   # and the data and your saved state
+```
+
+(or `curl ... | sh -s -- --uninstall`). `sh install.sh --help` lists the
+options. There is no installer for native Windows yet; use WSL, or build by
+hand as below.
+
+## Get it running from a checkout
 
 You need Rust (stable) and a terminal that supports kitty graphics: kitty,
 WezTerm, Ghostty or Konsole. On Windows use WezTerm, natively or with WSL.
