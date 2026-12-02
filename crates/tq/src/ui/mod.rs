@@ -1,0 +1,142 @@
+//! Drawing. `draw` renders the whole app into a ratatui buffer and, for
+//! overlay graphics backends, leaves the frame's image requests in the app
+//! for `App::flush_images` to send once the buffer is on screen.
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use ratatui::style::{Color, Style};
+use ratatui::Frame;
+
+use crate::app::{App, Mode, Overlay, Pending};
+use crate::gfx::{GfxKind, Paint};
+use crate::theme;
+
+pub mod chrome;
+pub mod image;
+mod overlays;
+mod reader;
+mod search;
+mod study;
+#[cfg(test)]
+mod tests;
+
+pub use reader::{reader_layout, ReaderLayout};
+
+/// Image slots: a stable number for each place an image can appear.
+pub mod slots {
+    /// The mushaf page (reader and compact line view).
+    pub const PAGE: u32 = 1;
+    /// Study view: Arabic of the n-th visible ayah row.
+    pub const STUDY_ROW: u32 = 100;
+    /// Study view: the n-th visible word card.
+    pub const WORD_CARD: u32 = 200;
+    /// Study view: the large word in the side panel.
+    pub const WORD_BIG: u32 = 300;
+    /// Search: Arabic of the n-th visible result.
+    pub const SEARCH_ROW: u32 = 400;
+    /// Search: the preview.
+    pub const PREVIEW: u32 = 500;
+}
+
+/// Mushaf page proportions, width over height, in pixels.
+pub const PAGE_ASPECT: f32 = tq_render::PAGE_ASPECT;
+
+/// What a screen wants in the hint row and the status bar.
+pub struct Chrome {
+    pub hints: Vec<(&'static str, &'static str)>,
+    pub status: chrome::Status<'static>,
+}
+
+impl App {
+    /// Draw a frame. Pure: no terminal I/O happens here.
+    pub fn draw(&mut self, frame: &mut Frame) {
+        let area = frame.area();
+        draw(self, area, frame.buffer_mut());
+    }
+}
+
+/// "gfx kitty ✓" for the status bar.
+pub fn gfx_label(app: &App) -> String {
+    match app.gfx().kind() {
+        GfxKind::Text => "gfx text".to_string(),
+        kind => format!("gfx {} ✓", kind.name()),
+    }
+}
+
+/// Count and pending keys, as vim shows them at the right of the status line.
+fn pending_label(app: &App) -> String {
+    let mut s = app.count.map(|n| n.to_string()).unwrap_or_default();
+    match app.pending {
+        Pending::G => s.push('g'),
+        Pending::Mark => s.push('m'),
+        Pending::None => {}
+    }
+    s
+}
+
+pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
+    app.images.clear();
+    let area = area.intersection(buf.area);
+    chrome::clear(buf, area, Style::new().bg(theme::BG).fg(theme::TEXT));
+    if area.is_empty() {
+        return;
+    }
+
+    // Bottom up: status bar, hint row, a rule; the rest is the screen.
+    let h = area.height;
+    let (rest, status_area) = chrome::take_bottom(area, 1);
+    let (rest, hint_area) = chrome::take_bottom(rest, u16::from(h >= 4));
+    let (body, rule_area) = chrome::take_bottom(rest, u16::from(h >= 8));
+
+    let mut chrome_spec = match app.mode {
+        Mode::Reader => reader::draw(app, buf, area, body),
+        Mode::Study => study::draw(app, buf, body),
+        Mode::Search => search::draw(app, buf, body),
+    };
+    let pending = pending_label(app);
+    if !pending.is_empty() {
+        chrome_spec.status.right = pending;
+    }
+
+    chrome::hrule(buf, rule_area, theme::BORDER);
+    match &app.message {
+        Some(m) => chrome::message(buf, hint_area, &m.text, m.error),
+        None => chrome::hints(buf, hint_area, &chrome_spec.hints, Some(("?", "help"))),
+    }
+    chrome::status(buf, status_area, &chrome_spec.status);
+
+    if matches!(app.overlay, Overlay::None) {
+        return;
+    }
+    // A popup: dim what is behind it, as the mockups do, then draw it over
+    // the screen, clear of the hint row and the status bar.
+    dim(buf, Rect::new(area.x, area.y, area.width, area.height - status_area.height));
+    let room = Rect::new(area.x, area.y, area.width, area.height - status_area.height - hint_area.height);
+    let popup = overlays::draw(app, buf, room);
+    // The terminal would draw images over the popup, so the ones it covers
+    // are withdrawn for as long as it is open.
+    if app.gfx().paint_mode() == Paint::Overlay {
+        app.images.retain(|r| !r.area.intersects(popup));
+    }
+}
+
+/// Fade a region towards the background colour.
+fn dim(buf: &mut Buffer, area: Rect) {
+    let Color::Rgb(br, bg, bb) = theme::BG else { return };
+    let fade = |c: Color| match c {
+        Color::Rgb(r, g, b) => {
+            let mix = |v: u8, base: u8| ((v as u32 * 30 + base as u32 * 70) / 100) as u8;
+            Color::Rgb(mix(r, br), mix(g, bg), mix(b, bb))
+        }
+        other => other,
+    };
+    let area = area.intersection(buf.area);
+    for y in area.top()..area.bottom() {
+        for x in area.left()..area.right() {
+            if let Some(cell) = buf.cell_mut((x, y)) {
+                cell.fg = fade(cell.fg);
+                cell.bg = fade(cell.bg);
+            }
+        }
+    }
+}

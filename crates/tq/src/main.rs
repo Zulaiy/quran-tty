@@ -1,2 +1,320 @@
-//! tq binary. Owned by the app agent; see docs/ARCHITECTURE.md.
-fn main() {}
+//! The `tq` binary: argument handling, terminal setup and the event loop.
+//! Everything else lives in the library so it can be tested.
+
+use std::io::{self, IsTerminal, Write};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{bail, Context};
+use ratatui::backend::CrosstermBackend;
+use ratatui::crossterm::cursor::Show;
+use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::execute;
+use ratatui::crossterm::terminal::{
+    self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
+};
+use ratatui::Terminal;
+use tq_core::{PageRenderer, QuranStore, Result};
+
+use tq::app::{App, AppOptions, Effect};
+use tq::cli::{self, Action, Args};
+use tq::demo::{DemoRenderer, DemoStore};
+use tq::doctor::{self, Check};
+use tq::gfx::{self, Selection, TermEnv};
+use tq::{persist, text};
+
+/// The data layer and the renderer the app runs on.
+struct Backends {
+    store: Box<dyn QuranStore>,
+    renderer: Box<dyn PageRenderer>,
+    /// These are the built-in demo backends, not real data.
+    demo: bool,
+    /// Shown at startup and by the doctor when the demo is used although it
+    /// was not asked for.
+    note: Option<String>,
+    /// The database file that was looked for.
+    database: Option<PathBuf>,
+}
+
+/// THE WIRING POINT. The only place that knows which store and renderer
+/// the app runs on: the real database and page fonts when they are found,
+/// otherwise the built-in demo, with a notice saying so.
+fn open_backends(args: &Args) -> Result<Backends> {
+    let demo = |note: Option<String>, database: Option<PathBuf>| Backends {
+        store: Box::new(DemoStore::new()),
+        renderer: Box::new(DemoRenderer::new()),
+        demo: true,
+        note,
+        database,
+    };
+    if args.demo {
+        return Ok(demo(None, None));
+    }
+    let dir = cli::data_dir();
+    let database = dir.join(tq_data::DB_FILE);
+    if !database.is_file() {
+        let note = format!(
+            "demo data: no {} found (set TQ_DATA_DIR, or run scripts/build_db.py)",
+            database.display()
+        );
+        return Ok(demo(Some(note), Some(database)));
+    }
+    let store = tq_data::Store::open(&database)
+        .with_context(|| format!("cannot open {}", database.display()))?;
+    let renderer = tq_render::Renderer::new(tq_render::FontConfig::from_data_dir(&dir));
+    Ok(Backends {
+        store: Box::new(store),
+        renderer: Box::new(renderer),
+        demo: false,
+        note: None,
+        database: Some(database),
+    })
+}
+
+/// Cell size in device pixels, when the terminal reports its pixel size.
+/// (Not implemented by crossterm on Windows; that is an `Err`, so `None`.)
+fn cell_px() -> Option<(u16, u16)> {
+    // `TQ_CELL_PX=WxH` overrides the terminal's answer, for terminals that
+    // do not report their pixel size (crossterm cannot ask on Windows).
+    if let Some(px) = std::env::var("TQ_CELL_PX").ok().and_then(|v| parse_cell_px(&v)) {
+        return Some(px);
+    }
+    let ws = terminal::window_size().ok()?;
+    if ws.width == 0 || ws.height == 0 || ws.columns == 0 || ws.rows == 0 {
+        return None;
+    }
+    Some((ws.width / ws.columns, ws.height / ws.rows)).filter(|(w, h)| *w > 0 && *h > 0)
+}
+
+fn parse_cell_px(v: &str) -> Option<(u16, u16)> {
+    let (w, h) = v.trim().split_once(['x', 'X'])?;
+    let px = (w.trim().parse().ok()?, h.trim().parse().ok()?);
+    Some(px).filter(|(w, h)| (2..=200).contains(w) && (2..=400).contains(h))
+}
+
+fn state_path(demo: bool) -> Option<PathBuf> {
+    // The demo keeps its own file so it never overwrites a real position.
+    persist::config_dir().map(|d| d.join(if demo { "demo-state.toml" } else { "state.toml" }))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn doctor_report(
+    env: &TermEnv,
+    selection: &Selection,
+    store: &dyn QuranStore,
+    demo: bool,
+    note: Option<&str>,
+    database: Option<&PathBuf>,
+    state: Option<&PathBuf>,
+) -> Vec<Check> {
+    let tty = io::stdout().is_terminal();
+    doctor::run(&doctor::Facts {
+        env,
+        size: if tty { terminal::size().ok() } else { None },
+        cell_px: if tty { cell_px() } else { None },
+        stdout_is_tty: tty,
+        selection,
+        store,
+        demo,
+        data_note: note.map(str::to_string),
+        database: database.map(|p| (p.as_path(), p.is_file())),
+        state_file: state.map(|p| p.as_path()),
+    })
+}
+
+/// May escape sequences that crossterm has no command for (title stack,
+/// OSC 52) be written raw? Everywhere except a Windows console without
+/// virtual terminal support, where they would show up as text.
+#[cfg(windows)]
+fn raw_escapes_ok() -> bool {
+    ratatui::crossterm::ansi_support::supports_ansi()
+}
+
+#[cfg(not(windows))]
+fn raw_escapes_ok() -> bool {
+    true
+}
+
+/// Undo everything `run` did to the terminal. Safe to call twice.
+fn restore_terminal() {
+    let _ = disable_raw_mode();
+    let mut out = io::stdout();
+    // Leave the alternate screen (which also drops any images on it), show
+    // the cursor, and pop the window title pushed at startup.
+    let _ = execute!(out, LeaveAlternateScreen, Show);
+    if raw_escapes_ok() {
+        let _ = out.write_all(b"\x1b[23;0t");
+    }
+    let _ = out.flush();
+}
+
+fn run(args: Args) -> Result<()> {
+    let backends = open_backends(&args)?;
+    let env = TermEnv::from_env();
+    let cell = if io::stdout().is_terminal() { cell_px() } else { None };
+    let (graphics, mut selection) = gfx::select(args.gfx, &env, cell);
+    let state = state_path(backends.demo);
+
+    if args.action == Action::Doctor {
+        let checks = doctor_report(
+            &env,
+            &selection,
+            backends.store.as_ref(),
+            backends.demo,
+            backends.note.as_deref(),
+            backends.database.as_ref(),
+            state.as_ref(),
+        );
+        print!("{}", doctor::render_plain(&checks, &selection));
+        return Ok(());
+    }
+
+    if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
+        bail!("tq is an interactive program and needs a terminal (try `tq doctor`, or `tq --help`)");
+    }
+
+    let saved = state.as_ref().map(|p| persist::load(p)).unwrap_or_default();
+    let Backends { store, renderer, demo, note, database } = backends;
+    let mut app = App::new(
+        store,
+        renderer,
+        graphics,
+        AppOptions { start: args.start, saved, theme: args.theme, notice: note.clone() },
+    )?;
+    app.doctor =
+        doctor_report(&env, &selection, app.store(), demo, note.as_deref(), database.as_ref(), state.as_ref());
+
+    // Put the terminal back even if something panics.
+    let hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        restore_terminal();
+        hook(info);
+    }));
+
+    enable_raw_mode().context("cannot switch the terminal to raw mode")?;
+    let mut out = io::stdout();
+    // The alternate screen, then push the window title (popped on exit).
+    execute!(out, EnterAlternateScreen)?;
+    if raw_escapes_ok() {
+        out.write_all(b"\x1b[22;0t")?;
+    }
+    let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
+
+    let result = (|| -> Result<()> {
+        let mut title = String::new();
+        loop {
+            terminal.draw(|frame| app.draw(frame))?;
+            // Images go out after the cells, and only the ones that changed.
+            app.flush_images(terminal.backend_mut())?;
+            let wanted = app.title();
+            if wanted != title {
+                execute!(terminal.backend_mut(), SetTitle(&wanted))?;
+                title = wanted;
+            }
+
+            // Wait for input, then take everything already queued so a held
+            // key does not cost one frame per repeat.
+            let mut next = Some(event::read()?);
+            while let Some(ev) = next.take() {
+                if let Event::Resize(..) = ev {
+                    if let Some(px) = cell_px() {
+                        app.set_cell_px(px);
+                    }
+                }
+                app.handle(&ev);
+                if !app.quit && event::poll(Duration::ZERO)? {
+                    next = Some(event::read()?);
+                }
+            }
+
+            for effect in app.take_effects() {
+                match effect {
+                    Effect::Copy(s) => {
+                        if raw_escapes_ok() {
+                            let backend = terminal.backend_mut();
+                            backend.write_all(text::osc52(&s).as_bytes())?;
+                            io::Write::flush(backend)?;
+                        } else {
+                            app.notify("this console cannot copy (no OSC 52)", true);
+                        }
+                    }
+                    Effect::Save => {
+                        if let Some(path) = &state {
+                            if let Err(e) = persist::save(path, &app.saved()) {
+                                app.notify(format!("could not save to {}: {e}", path.display()), true);
+                            }
+                        }
+                    }
+                    Effect::SetGfx(kind) => {
+                        app.hide_images(terminal.backend_mut())?;
+                        let (graphics, sel) = gfx::select(Some(kind), &env, cell_px());
+                        selection = sel;
+                        app.set_gfx(graphics);
+                        terminal.clear()?;
+                        app.doctor = doctor_report(
+                            &env,
+                            &selection,
+                            app.store(),
+                            demo,
+                            note.as_deref(),
+                            database.as_ref(),
+                            state.as_ref(),
+                        );
+                        if selection.chosen == kind {
+                            app.notify(format!("renderer: {}", kind.name()), false);
+                        } else {
+                            app.notify(format!("renderer: {} ({})", selection.chosen.name(), selection.note), false);
+                        }
+                    }
+                }
+            }
+            if app.quit {
+                break;
+            }
+        }
+        app.hide_images(terminal.backend_mut())?;
+        Ok(())
+    })();
+
+    restore_terminal();
+    if let Some(path) = &state {
+        if let Err(e) = persist::save(path, &app.saved()) {
+            eprintln!("tq: could not save to {}: {e}", path.display());
+        }
+    }
+    result
+}
+
+fn main() {
+    let args = match cli::parse(std::env::args().skip(1)) {
+        Ok(args) => args,
+        Err(e) => {
+            eprintln!("tq: {e}\n\n{}", cli::USAGE);
+            std::process::exit(2);
+        }
+    };
+    match args.action {
+        Action::Help => println!("{}", cli::USAGE),
+        Action::Version => println!("tq {}", env!("CARGO_PKG_VERSION")),
+        Action::Read | Action::Doctor => {
+            if let Err(e) = run(args) {
+                eprintln!("tq: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_cell_px;
+
+    #[test]
+    fn cell_px_override_parses() {
+        assert_eq!(parse_cell_px("10x22"), Some((10, 22)));
+        assert_eq!(parse_cell_px(" 20X40 "), Some((20, 40)));
+        assert_eq!(parse_cell_px("0x20"), None);
+        assert_eq!(parse_cell_px("10"), None);
+        assert_eq!(parse_cell_px("wide"), None);
+    }
+}

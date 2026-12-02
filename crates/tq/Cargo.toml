@@ -5,6 +5,10 @@ edition.workspace = true
 license.workspace = true
 description = "A Quran reader for the terminal"
 
+[lib]
+name = "tq"
+path = "src/lib.rs"
+
 [[bin]]
 name = "tq"
 path = "src/main.rs"
@@ -12,3 +16,10 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 tq-core.workspace = true
+tq-data.workspace = true
+tq-render.workspace = true
+tq-kitty.workspace = true
+# Terminal UI. crossterm is used through `ratatui::crossterm` so the two
+# always agree on a version. Both are pure Rust and build on Windows.
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+unicode-width = "0.2"

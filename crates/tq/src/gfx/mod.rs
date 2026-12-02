@@ -1,0 +1,526 @@
+//! The graphics seam: how a bitmap gets onto the screen.
+//!
+//! The app never talks to a terminal graphics protocol directly. During
+//! `draw` it reserves a rectangle of cells, renders a bitmap of exactly
+//! `cols * cell_w` by `rows * cell_h` pixels and passes it to the current
+//! [`Graphics`] backend. There are three kinds of backend, told apart by
+//! [`Graphics::paint_mode`]:
+//!
+//! * [`Paint::Cells`] (half-blocks): the backend writes characters and
+//!   colours into the ratatui buffer, in `draw`, like any widget.
+//! * [`Paint::Overlay`] (kitty): the terminal draws the image *over* the
+//!   cells. `draw` leaves the cells blank and records an [`ImageRequest`];
+//!   after `terminal.draw` returns, [`ImageLayer::flush`] sends only the
+//!   requests whose content or rectangle changed and hides the slots that
+//!   were not requested this frame.
+//! * [`Paint::Text`]: no pixels at all; the app draws the Unicode text.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{self, Write};
+use std::rc::Rc;
+
+use ratatui::buffer::Buffer;
+use ratatui::layout::Rect;
+use tq_core::Bitmap;
+
+pub mod blocks;
+pub mod kitty;
+pub mod text;
+
+pub use blocks::HalfBlocks;
+pub use text::NoGraphics;
+
+/// Cell size assumed when the terminal does not report one.
+pub const DEFAULT_CELL_PX: (u16, u16) = (10, 20);
+
+/// Which backend, as named on the command line and in `:set gfx`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum GfxKind {
+    Kitty,
+    Blocks,
+    Text,
+}
+
+impl GfxKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            GfxKind::Kitty => "kitty",
+            GfxKind::Blocks => "blocks",
+            GfxKind::Text => "text",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "kitty" => Some(GfxKind::Kitty),
+            "blocks" | "block" | "half-blocks" | "halfblocks" => Some(GfxKind::Blocks),
+            "text" | "none" => Some(GfxKind::Text),
+            _ => None,
+        }
+    }
+}
+
+/// How a backend puts pixels on the screen. See the module docs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Paint {
+    /// Draws into the ratatui buffer during `draw` ([`Graphics::paint`]).
+    Cells,
+    /// Draws over blank cells after `draw` ([`Graphics::show`] / [`Graphics::hide`]).
+    Overlay,
+    /// Cannot show bitmaps; the app falls back to plain text.
+    Text,
+}
+
+/// A way to show bitmaps in the terminal.
+///
+/// A backend implements `paint` (for [`Paint::Cells`]) or `show` and `hide`
+/// (for [`Paint::Overlay`]); the other methods keep their default no-op
+/// bodies. Bitmaps passed in are always exactly `area.width * cell_px().0`
+/// by `area.height * cell_px().1` pixels, so a backend may either scale the
+/// image to the cell rectangle or draw it at natural size.
+pub trait Graphics {
+    fn kind(&self) -> GfxKind;
+
+    /// Short name for the status bar: "kitty", "blocks", "text".
+    fn name(&self) -> &'static str {
+        self.kind().name()
+    }
+
+    fn paint_mode(&self) -> Paint;
+
+    /// Size of one cell in the pixels this backend wants bitmaps in. For a
+    /// real graphics protocol that is device pixels; half-blocks ask for a
+    /// supersampled size and average it down.
+    fn cell_px(&self) -> (u16, u16);
+
+    /// The terminal's real cell size changed (startup, resize, font change).
+    fn set_cell_px(&mut self, _real: (u16, u16)) {}
+
+    /// [`Paint::Cells`]: draw `bitmap` into the cells of `area`.
+    fn paint(&self, _buf: &mut Buffer, _area: Rect, _bitmap: &Bitmap) {}
+
+    /// [`Paint::Overlay`]: show `bitmap` over `area` (cells), replacing
+    /// whatever `slot` showed before. The cursor may be left anywhere.
+    fn show(
+        &mut self,
+        _out: &mut dyn Write,
+        _slot: u32,
+        _area: Rect,
+        _bitmap: &Bitmap,
+    ) -> io::Result<()> {
+        Ok(())
+    }
+
+    /// [`Paint::Overlay`]: remove a slot's image. Hiding a slot that shows
+    /// nothing must be harmless.
+    fn hide(&mut self, _out: &mut dyn Write, _slot: u32) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// "Show this bitmap in this rectangle", recorded during `draw`.
+#[derive(Clone, Debug)]
+pub struct ImageRequest {
+    /// Stable identity of the place on screen (page = 1, study rows = 100.., …).
+    pub slot: u32,
+    pub area: Rect,
+    /// Identifies the pixels: equal keys mean an identical bitmap.
+    pub key: u64,
+    pub bitmap: Rc<Bitmap>,
+}
+
+/// What a flush has to do, worked out without any I/O.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct FlushPlan {
+    /// Slots to remove.
+    pub hide: Vec<u32>,
+    /// Indices into the request list to (re)send.
+    pub show: Vec<usize>,
+}
+
+/// Remembers what each slot shows so only changes are sent to the terminal.
+#[derive(Debug, Default)]
+pub struct ImageLayer {
+    shown: BTreeMap<u32, (u64, Rect)>,
+    /// Slots that were on screen before the last `invalidate`. The terminal
+    /// may or may not still show them, so they are hidden or re-sent.
+    stale: BTreeSet<u32>,
+    /// Number of images sent since start (for tests and the doctor).
+    pub sent: u64,
+}
+
+impl ImageLayer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The screen was cleared (resize, backend switch, `terminal.clear()`):
+    /// forget what is shown so the next flush sends everything again.
+    pub fn invalidate(&mut self) {
+        let slots: Vec<u32> = self.shown.keys().copied().collect();
+        self.stale.extend(slots);
+        self.shown.clear();
+    }
+
+    pub fn is_shown(&self, slot: u32) -> bool {
+        self.shown.contains_key(&slot)
+    }
+
+    pub fn plan(&self, requests: &[ImageRequest]) -> FlushPlan {
+        let wanted: BTreeSet<u32> = requests.iter().map(|r| r.slot).collect();
+        let hide = self
+            .shown
+            .keys()
+            .chain(self.stale.iter())
+            .copied()
+            .filter(|s| !wanted.contains(s))
+            .collect::<BTreeSet<u32>>()
+            .into_iter()
+            .collect();
+        let show = requests
+            .iter()
+            .enumerate()
+            .filter(|(_, r)| self.shown.get(&r.slot) != Some(&(r.key, r.area)))
+            .map(|(i, _)| i)
+            .collect();
+        FlushPlan { hide, show }
+    }
+
+    /// Bring the terminal in line with `requests`. Call after `terminal.draw`.
+    pub fn flush(
+        &mut self,
+        out: &mut dyn Write,
+        gfx: &mut dyn Graphics,
+        requests: &[ImageRequest],
+    ) -> io::Result<FlushPlan> {
+        let plan = self.plan(requests);
+        if gfx.paint_mode() != Paint::Overlay {
+            self.shown.clear();
+            self.stale.clear();
+            return Ok(FlushPlan::default());
+        }
+        for &slot in &plan.hide {
+            gfx.hide(out, slot)?;
+            self.shown.remove(&slot);
+        }
+        self.stale.clear();
+        for &i in &plan.show {
+            let r = &requests[i];
+            gfx.show(out, r.slot, r.area, &r.bitmap)?;
+            self.shown.insert(r.slot, (r.key, r.area));
+            self.sent += 1;
+        }
+        if !plan.hide.is_empty() || !plan.show.is_empty() {
+            out.flush()?;
+        }
+        Ok(plan)
+    }
+
+    /// Remove every image (before leaving the screen or switching backend).
+    pub fn hide_all(&mut self, out: &mut dyn Write, gfx: &mut dyn Graphics) -> io::Result<()> {
+        if gfx.paint_mode() == Paint::Overlay {
+            let slots: BTreeSet<u32> =
+                self.shown.keys().chain(self.stale.iter()).copied().collect();
+            for slot in slots {
+                gfx.hide(out, slot)?;
+            }
+            out.flush()?;
+        }
+        self.shown.clear();
+        self.stale.clear();
+        Ok(())
+    }
+}
+
+/// What the environment says about the terminal. Collected once in `main`
+/// (and built by hand in tests) so nothing below reads the environment.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TermEnv {
+    pub term: Option<String>,
+    pub term_program: Option<String>,
+    pub colorterm: Option<String>,
+    pub kitty_window_id: bool,
+    pub ghostty: bool,
+    pub wezterm: bool,
+    pub konsole: bool,
+    pub windows_terminal: bool,
+    pub tmux: bool,
+}
+
+impl TermEnv {
+    pub fn from_env() -> Self {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let has = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
+        Self {
+            term: var("TERM"),
+            term_program: var("TERM_PROGRAM"),
+            colorterm: var("COLORTERM"),
+            kitty_window_id: has("KITTY_WINDOW_ID"),
+            ghostty: has("GHOSTTY_RESOURCES_DIR"),
+            wezterm: has("WEZTERM_EXECUTABLE") || has("WEZTERM_PANE"),
+            konsole: has("KONSOLE_VERSION"),
+            windows_terminal: has("WT_SESSION"),
+            tmux: has("TMUX"),
+        }
+    }
+
+    fn term_is(&self, needle: &str) -> bool {
+        self.term.as_deref().is_some_and(|t| t.contains(needle))
+    }
+
+    fn program_is(&self, name: &str) -> bool {
+        self.term_program.as_deref().is_some_and(|p| p.eq_ignore_ascii_case(name))
+    }
+
+    /// Best guess at the terminal's name, with the evidence.
+    pub fn terminal_name(&self) -> String {
+        let name = if self.kitty_window_id || self.term_is("kitty") {
+            "kitty"
+        } else if self.ghostty || self.term_is("ghostty") || self.program_is("ghostty") {
+            "Ghostty"
+        } else if self.wezterm || self.program_is("WezTerm") {
+            "WezTerm"
+        } else if self.konsole {
+            "Konsole"
+        } else if self.windows_terminal {
+            "Windows Terminal"
+        } else if let Some(p) = &self.term_program {
+            p.as_str()
+        } else {
+            "unknown"
+        };
+        match &self.term {
+            Some(t) => format!("{name} (TERM={t})"),
+            None => format!("{name} (TERM not set)"),
+        }
+    }
+
+    /// The environment names a terminal known to implement the kitty
+    /// graphics protocol. This is a guess from variables, not a query.
+    pub fn speaks_kitty(&self) -> bool {
+        self.kitty_window_id
+            || self.term_is("kitty")
+            || self.ghostty
+            || self.term_is("ghostty")
+            || self.program_is("ghostty")
+            || self.wezterm
+            || self.program_is("WezTerm")
+            || self.konsole
+    }
+
+    pub fn truecolor(&self) -> bool {
+        self.colorterm.as_deref().is_some_and(|c| c == "truecolor" || c == "24bit")
+            || self.speaks_kitty()
+            || self.windows_terminal
+            || self.term_is("direct")
+    }
+
+    /// Any colour at all (half-blocks need it).
+    pub fn colour(&self) -> bool {
+        self.truecolor() || self.term_is("256color") || self.term_is("color") || cfg!(windows)
+    }
+}
+
+/// How the backend in use was arrived at (shown by the doctor).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Selection {
+    /// What `--gfx` or `:set gfx` asked for, if anything.
+    pub requested: Option<GfxKind>,
+    /// What tq would use if every backend were available.
+    pub wanted: GfxKind,
+    /// What is actually in use.
+    pub chosen: GfxKind,
+    /// Why `chosen` differs from `wanted`, or how `wanted` was picked.
+    pub note: String,
+}
+
+/// Pick a backend: the requested one if given, else the best the terminal
+/// seems to support, falling back kitty → half-blocks → text.
+pub fn select(
+    requested: Option<GfxKind>,
+    env: &TermEnv,
+    real_cell: Option<(u16, u16)>,
+) -> (Box<dyn Graphics>, Selection) {
+    let (wanted, mut note) = match requested {
+        Some(k) => (k, format!("{} was asked for", k.name())),
+        None if env.speaks_kitty() => {
+            (GfxKind::Kitty, "the terminal looks kitty-capable".to_string())
+        }
+        None if env.colour() => {
+            (GfxKind::Blocks, "no kitty graphics detected, colour available".to_string())
+        }
+        None => (GfxKind::Text, "no colour support detected".to_string()),
+    };
+    let gfx: Box<dyn Graphics> = match wanted {
+        GfxKind::Kitty => match kitty::Kitty::try_new(env, real_cell) {
+            Some(k) => Box::new(k),
+            None => {
+                note.push_str("; kitty graphics unavailable, using half-blocks");
+                Box::new(HalfBlocks::new(real_cell))
+            }
+        },
+        GfxKind::Blocks => Box::new(HalfBlocks::new(real_cell)),
+        GfxKind::Text => Box::new(NoGraphics::new(real_cell)),
+    };
+    let chosen = gfx.kind();
+    (gfx, Selection { requested, wanted, chosen, note })
+}
+
+#[cfg(test)]
+pub mod testing {
+    //! An overlay backend that records what it is asked to do.
+    use super::*;
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    pub enum Op {
+        Show { slot: u32, area: Rect, w: u32, h: u32 },
+        Hide { slot: u32 },
+    }
+
+    pub struct Recorder {
+        pub cell: (u16, u16),
+        pub ops: Rc<std::cell::RefCell<Vec<Op>>>,
+    }
+
+    impl Recorder {
+        pub fn new(cell: (u16, u16)) -> (Self, Rc<std::cell::RefCell<Vec<Op>>>) {
+            let ops = Rc::new(std::cell::RefCell::new(Vec::new()));
+            (Self { cell, ops: ops.clone() }, ops)
+        }
+    }
+
+    impl Graphics for Recorder {
+        fn kind(&self) -> GfxKind {
+            GfxKind::Kitty
+        }
+        fn paint_mode(&self) -> Paint {
+            Paint::Overlay
+        }
+        fn cell_px(&self) -> (u16, u16) {
+            self.cell
+        }
+        fn show(
+            &mut self,
+            _out: &mut dyn Write,
+            slot: u32,
+            area: Rect,
+            bitmap: &Bitmap,
+        ) -> io::Result<()> {
+            self.ops.borrow_mut().push(Op::Show { slot, area, w: bitmap.width, h: bitmap.height });
+            Ok(())
+        }
+        fn hide(&mut self, _out: &mut dyn Write, slot: u32) -> io::Result<()> {
+            self.ops.borrow_mut().push(Op::Hide { slot });
+            Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::testing::{Op, Recorder};
+    use super::*;
+
+    fn req(slot: u32, key: u64, area: Rect) -> ImageRequest {
+        ImageRequest { slot, area, key, bitmap: Rc::new(Bitmap::new(1, 1)) }
+    }
+
+    #[test]
+    fn kinds_parse() {
+        for k in [GfxKind::Kitty, GfxKind::Blocks, GfxKind::Text] {
+            assert_eq!(GfxKind::parse(k.name()), Some(k));
+        }
+        assert_eq!(GfxKind::parse("sixel"), None);
+    }
+
+    #[test]
+    fn layer_sends_only_changes() {
+        let (mut gfx, ops) = Recorder::new((10, 20));
+        let mut layer = ImageLayer::new();
+        let mut out = Vec::new();
+        let a = Rect::new(2, 1, 10, 5);
+
+        layer.flush(&mut out, &mut gfx, &[req(1, 7, a)]).unwrap();
+        assert_eq!(ops.borrow().len(), 1);
+
+        // Same content, same place: nothing is sent.
+        layer.flush(&mut out, &mut gfx, &[req(1, 7, a)]).unwrap();
+        assert_eq!(ops.borrow().len(), 1);
+
+        // New content under the same slot is re-sent.
+        layer.flush(&mut out, &mut gfx, &[req(1, 8, a)]).unwrap();
+        assert_eq!(ops.borrow().len(), 2);
+
+        // Same content, moved: re-sent.
+        let b = Rect::new(3, 1, 10, 5);
+        layer.flush(&mut out, &mut gfx, &[req(1, 8, b)]).unwrap();
+        assert_eq!(ops.borrow().len(), 3);
+
+        // Not requested any more: hidden once.
+        layer.flush(&mut out, &mut gfx, &[]).unwrap();
+        assert_eq!(ops.borrow().last(), Some(&Op::Hide { slot: 1 }));
+        layer.flush(&mut out, &mut gfx, &[]).unwrap();
+        assert_eq!(ops.borrow().len(), 4);
+    }
+
+    #[test]
+    fn invalidate_resends_and_hides_leftovers() {
+        let (mut gfx, ops) = Recorder::new((10, 20));
+        let mut layer = ImageLayer::new();
+        let mut out = Vec::new();
+        let a = Rect::new(0, 0, 4, 4);
+        layer.flush(&mut out, &mut gfx, &[req(1, 1, a), req(2, 2, a)]).unwrap();
+        ops.borrow_mut().clear();
+
+        layer.invalidate();
+        layer.flush(&mut out, &mut gfx, &[req(1, 1, a)]).unwrap();
+        let got = ops.borrow().clone();
+        assert!(got.contains(&Op::Hide { slot: 2 }), "{got:?}");
+        assert!(got.iter().any(|o| matches!(o, Op::Show { slot: 1, .. })), "{got:?}");
+        assert!(layer.is_shown(1) && !layer.is_shown(2));
+    }
+
+    #[test]
+    fn non_overlay_backends_get_no_escape_codes() {
+        let mut gfx = HalfBlocks::new(None);
+        let mut layer = ImageLayer::new();
+        let mut out = Vec::new();
+        layer.flush(&mut out, &mut gfx, &[req(1, 1, Rect::new(0, 0, 4, 4))]).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn selection_falls_back() {
+        let kitty = TermEnv { term: Some("xterm-kitty".into()), ..Default::default() };
+        let (g, sel) = select(None, &kitty, None);
+        assert_eq!(sel.wanted, GfxKind::Kitty);
+        // TODO(lead): once the kitty backend is wired in this becomes Kitty.
+        assert_eq!(sel.chosen, g.kind());
+
+        let plain = TermEnv {
+            term: Some("xterm-256color".into()),
+            colorterm: Some("truecolor".into()),
+            ..Default::default()
+        };
+        let (g, sel) = select(None, &plain, None);
+        assert_eq!((g.kind(), sel.chosen), (GfxKind::Blocks, GfxKind::Blocks));
+
+        let (g, _) = select(Some(GfxKind::Text), &kitty, None);
+        assert_eq!(g.kind(), GfxKind::Text);
+        assert_eq!(g.paint_mode(), Paint::Text);
+
+        let dumb = TermEnv { term: Some("dumb".into()), ..Default::default() };
+        let (g, _) = select(None, &dumb, None);
+        if !cfg!(windows) {
+            assert_eq!(g.kind(), GfxKind::Text);
+        }
+    }
+
+    #[test]
+    fn terminal_names() {
+        let e = TermEnv { term: Some("xterm-kitty".into()), ..Default::default() };
+        assert_eq!(e.terminal_name(), "kitty (TERM=xterm-kitty)");
+        let e = TermEnv::default();
+        assert_eq!(e.terminal_name(), "unknown (TERM not set)");
+    }
+}

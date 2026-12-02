@@ -1,0 +1,846 @@
+//! State machine tests: navigation, jumps, history, marks, search.
+
+use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, KeyModifiers};
+use tq_core::{AyahRef, SearchScope};
+
+use super::*;
+use crate::demo::{DemoRenderer, DemoStore};
+use crate::gfx::HalfBlocks;
+
+pub(crate) fn demo_app() -> App {
+    App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions::default(),
+    )
+    .unwrap()
+}
+
+fn r(s: u16, a: u16) -> AyahRef {
+    AyahRef::new(s, a)
+}
+
+pub(crate) fn key(app: &mut App, code: KeyCode) {
+    app.key(KeyEvent::new(code, KeyModifiers::NONE));
+}
+
+pub(crate) fn ctrl(app: &mut App, c: char) {
+    app.key(KeyEvent::new(KeyCode::Char(c), KeyModifiers::CONTROL));
+}
+
+/// Type characters as key presses.
+pub(crate) fn keys(app: &mut App, s: &str) {
+    for c in s.chars() {
+        key(app, KeyCode::Char(c));
+    }
+}
+
+fn enter(app: &mut App) {
+    key(app, KeyCode::Enter);
+}
+
+fn message(app: &App) -> &str {
+    app.message.as_ref().map_or("", |m| m.text.as_str())
+}
+
+fn is_error(app: &App) -> bool {
+    app.message.as_ref().is_some_and(|m| m.error)
+}
+
+// -- ayah movement ------------------------------------------------------------
+
+#[test]
+fn starts_at_the_first_ayah() {
+    let app = demo_app();
+    assert_eq!((app.cur, app.page, app.mode), (r(1, 1), 1, Mode::Reader));
+    assert!(app.message.is_none());
+}
+
+#[test]
+fn j_and_k_move_by_ayah() {
+    let mut app = demo_app();
+    keys(&mut app, "jj");
+    assert_eq!(app.cur, r(1, 3));
+    keys(&mut app, "k");
+    assert_eq!(app.cur, r(1, 2));
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(app.cur, r(1, 3));
+}
+
+#[test]
+fn k_at_the_very_start_stays_put() {
+    let mut app = demo_app();
+    keys(&mut app, "k");
+    assert_eq!((app.cur, app.page), (r(1, 1), 1));
+    assert_eq!(message(&app), "first ayah of the mushaf");
+    assert!(!is_error(&app));
+}
+
+#[test]
+fn moving_past_the_last_ayah_of_a_page_turns_it() {
+    let mut app = demo_app();
+    keys(&mut app, "jjjjjj");
+    assert_eq!((app.cur, app.page), (r(1, 7), 1));
+    keys(&mut app, "j");
+    assert_eq!((app.cur, app.page), (r(2, 1), 2));
+    keys(&mut app, "k");
+    assert_eq!((app.cur, app.page), (r(1, 7), 1));
+}
+
+#[test]
+fn the_page_always_follows_the_ayah() {
+    let mut app = demo_app();
+    let mut last_page = app.page;
+    for _ in 0..400 {
+        keys(&mut app, "j");
+        assert_eq!(app.page, app.store.page_of(app.cur).unwrap());
+        assert!(app.page == last_page || app.page == last_page + 1, "page jumped at {}", app.cur);
+        last_page = app.page;
+    }
+    assert!(last_page > 5);
+}
+
+#[test]
+fn counts_repeat_a_motion() {
+    let mut app = demo_app();
+    keys(&mut app, "5j");
+    assert_eq!(app.cur, r(1, 6));
+    keys(&mut app, "12j");
+    assert_eq!(app.cur, r(2, 11));
+    keys(&mut app, "3k");
+    assert_eq!(app.cur, r(2, 8));
+    // A count is used once.
+    keys(&mut app, "j");
+    assert_eq!(app.cur, r(2, 9));
+    // 0 does not start a count.
+    keys(&mut app, "0j");
+    assert_eq!(app.cur, r(2, 10));
+}
+
+#[test]
+fn j_stops_at_the_end_of_the_mushaf() {
+    let mut app = demo_app();
+    app.goto(r(12, 110)).unwrap();
+    keys(&mut app, "j");
+    assert_eq!(app.cur, r(12, 111));
+    keys(&mut app, "j");
+    assert_eq!(app.cur, r(12, 111));
+    assert_eq!(message(&app), "last ayah of the mushaf");
+    // A count that overshoots goes as far as it can.
+    app.goto(r(12, 100)).unwrap();
+    keys(&mut app, "500j");
+    assert_eq!(app.cur, r(12, 111));
+    app.goto(r(1, 3)).unwrap();
+    keys(&mut app, "99k");
+    assert_eq!(app.cur, r(1, 1));
+}
+
+// -- pages --------------------------------------------------------------------
+
+#[test]
+fn h_goes_forward_and_l_goes_back() {
+    let mut app = demo_app();
+    keys(&mut app, "h");
+    assert_eq!((app.page, app.cur), (2, r(2, 1)));
+    keys(&mut app, "h");
+    assert_eq!(app.page, 3);
+    // The selected ayah is one that starts on the new page.
+    assert_eq!(app.store.page_of(app.cur).unwrap(), 3);
+    keys(&mut app, "l");
+    assert_eq!(app.page, 2);
+    keys(&mut app, "l");
+    assert_eq!((app.page, app.cur), (1, r(1, 1)));
+}
+
+#[test]
+fn arrows_turn_pages_like_h_and_l() {
+    let mut app = demo_app();
+    key(&mut app, KeyCode::Left);
+    assert_eq!(app.page, 2);
+    key(&mut app, KeyCode::Right);
+    assert_eq!(app.page, 1);
+    key(&mut app, KeyCode::PageDown);
+    assert_eq!(app.page, 2);
+    key(&mut app, KeyCode::PageUp);
+    assert_eq!(app.page, 1);
+}
+
+#[test]
+fn page_turns_stop_at_both_ends() {
+    let mut app = demo_app();
+    keys(&mut app, "l");
+    assert_eq!(app.page, 1);
+    assert_eq!(message(&app), "first page");
+    let last = app.info.pages;
+    app.goto_page(last).unwrap();
+    let at = app.cur;
+    keys(&mut app, "h");
+    assert_eq!((app.page, app.cur), (last, at));
+    assert_eq!(message(&app), "last page");
+    // Overshooting with a count lands on the last page.
+    app.goto_page(last - 2).unwrap();
+    keys(&mut app, "9h");
+    assert_eq!(app.page, last);
+}
+
+#[test]
+fn set_pages_ltr_swaps_h_and_l() {
+    let mut app = demo_app();
+    keys(&mut app, ":set pages ltr");
+    enter(&mut app);
+    assert!(app.pages_ltr);
+    keys(&mut app, "l");
+    assert_eq!(app.page, 2);
+    keys(&mut app, "h");
+    assert_eq!(app.page, 1);
+}
+
+#[test]
+fn every_page_can_be_opened() {
+    let mut app = demo_app();
+    for p in 1..=app.info.pages {
+        app.goto_page(p).unwrap();
+        assert_eq!(app.page, p);
+        assert!(app.exists(app.cur));
+    }
+    assert!(app.goto_page(0).is_err());
+    assert!(app.goto_page(app.info.pages + 1).is_err());
+}
+
+// -- surahs -------------------------------------------------------------------
+
+#[test]
+fn braces_move_by_surah() {
+    let mut app = demo_app();
+    app.goto(r(2, 5)).unwrap();
+    keys(&mut app, "{");
+    assert_eq!(app.cur, r(2, 1));
+    keys(&mut app, "{");
+    assert_eq!(app.cur, r(1, 1));
+    keys(&mut app, "{");
+    assert_eq!(app.cur, r(1, 1));
+    assert_eq!(message(&app), "first surah");
+    keys(&mut app, "}");
+    assert_eq!(app.cur, r(2, 1));
+    keys(&mut app, "3}");
+    assert_eq!(app.cur, r(5, 1));
+    assert_eq!(app.page, app.surah(5).unwrap().first_page);
+}
+
+#[test]
+fn next_surah_stops_at_the_last() {
+    let mut app = demo_app();
+    app.goto(r(12, 50)).unwrap();
+    keys(&mut app, "}");
+    assert_eq!(app.cur, r(12, 50));
+    assert_eq!(message(&app), "last surah");
+    app.goto(r(10, 2)).unwrap();
+    keys(&mut app, "9}");
+    assert_eq!(app.cur, r(12, 1));
+}
+
+#[test]
+fn gg_and_g_go_to_the_ends_of_the_surah() {
+    let mut app = demo_app();
+    app.goto(r(2, 5)).unwrap();
+    keys(&mut app, "G");
+    assert_eq!(app.cur, r(2, 286));
+    keys(&mut app, "gg");
+    assert_eq!(app.cur, r(2, 1));
+    keys(&mut app, "255G");
+    assert_eq!(app.cur, r(2, 255));
+    keys(&mut app, "9999G");
+    assert_eq!(app.cur, r(2, 286));
+    keys(&mut app, "7gg");
+    assert_eq!(app.cur, r(2, 7));
+    key(&mut app, KeyCode::End);
+    assert_eq!(app.cur, r(2, 286));
+    key(&mut app, KeyCode::Home);
+    assert_eq!(app.cur, r(2, 1));
+}
+
+#[test]
+fn a_lone_g_is_forgotten() {
+    let mut app = demo_app();
+    app.goto(r(2, 5)).unwrap();
+    keys(&mut app, "g");
+    assert_eq!(app.pending, Pending::G);
+    keys(&mut app, "j");
+    assert_eq!((app.cur, app.pending), (r(2, 6), Pending::None));
+    keys(&mut app, "g");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.pending, Pending::None);
+}
+
+// -- history ------------------------------------------------------------------
+
+#[test]
+fn ctrl_o_and_ctrl_i_retrace_jumps() {
+    let mut app = demo_app();
+    keys(&mut app, ":2:255");
+    enter(&mut app);
+    assert_eq!(app.cur, r(2, 255));
+    keys(&mut app, "}");
+    assert_eq!(app.cur, r(3, 1));
+    ctrl(&mut app, 'o');
+    assert_eq!(app.cur, r(2, 255));
+    ctrl(&mut app, 'o');
+    assert_eq!((app.cur, app.page), (r(1, 1), 1));
+    ctrl(&mut app, 'o');
+    assert_eq!(app.cur, r(1, 1));
+    assert_eq!(message(&app), "no earlier jump");
+    ctrl(&mut app, 'i');
+    assert_eq!(app.cur, r(2, 255));
+    // Terminals send ctrl-i as Tab.
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.cur, r(3, 1));
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(message(&app), "no later jump");
+}
+
+#[test]
+fn plain_movement_is_not_a_jump() {
+    let mut app = demo_app();
+    keys(&mut app, "jjjh");
+    assert!(!app.history.can_go_back());
+    keys(&mut app, "G");
+    assert!(app.history.can_go_back());
+}
+
+// -- palette ------------------------------------------------------------------
+
+fn palette(app: &App) -> &Palette {
+    match &app.overlay {
+        Overlay::Palette(p) => p,
+        other => panic!("palette not open: {other:?}"),
+    }
+}
+
+#[test]
+fn palette_jumps_to_an_ayah() {
+    let mut app = demo_app();
+    keys(&mut app, ":");
+    assert_eq!(palette(&app).rows.len(), 12 + crate::jump::COMMANDS.len());
+    keys(&mut app, "2:255");
+    let p = palette(&app);
+    assert_eq!(p.rows.len(), 1);
+    assert_eq!(p.rows[0].title, "2:255");
+    assert_eq!(p.rows[0].detail, "Al-Baqarah · ayah 255 of 286");
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.cur, r(2, 255));
+    assert_eq!(app.page, app.store.page_of(r(2, 255)).unwrap());
+}
+
+#[test]
+fn palette_jumps_to_a_page_and_a_juz() {
+    let mut app = demo_app();
+    keys(&mut app, ":p 3");
+    assert_eq!(palette(&app).rows[0].title, "page 3");
+    enter(&mut app);
+    assert_eq!(app.page, 3);
+
+    keys(&mut app, ":j 2");
+    let row = palette(&app).rows[0].clone();
+    assert_eq!(row.title, "juz 2");
+    enter(&mut app);
+    // The demo starts a juz every 20 pages.
+    assert_eq!(app.page, 21);
+    assert_eq!(app.ayah_data(app.cur).unwrap().juz, 2);
+    // Both are jumps.
+    ctrl(&mut app, 'o');
+    assert_eq!(app.page, 3);
+}
+
+#[test]
+fn palette_matches_surah_names_fuzzily() {
+    let mut app = demo_app();
+    keys(&mut app, ":baq");
+    let p = palette(&app);
+    assert_eq!(p.rows[0].title, "Al-Baqarah");
+    assert_eq!(p.rows[0].number, "2");
+    assert_eq!(p.rows[0].meta, "286 ayahs · Medinan");
+    enter(&mut app);
+    assert_eq!(app.cur, r(2, 1));
+
+    keys(&mut app, ":imran");
+    enter(&mut app);
+    assert_eq!(app.cur, r(3, 1));
+
+    // By meaning, and by number.
+    keys(&mut app, ":cattle");
+    enter(&mut app);
+    assert_eq!(app.cur, r(6, 1));
+    keys(&mut app, ":12");
+    assert_eq!(palette(&app).rows[0].title, "Yūsuf");
+    enter(&mut app);
+    assert_eq!(app.cur, r(12, 1));
+}
+
+#[test]
+fn palette_selection_moves_and_wraps() {
+    let mut app = demo_app();
+    keys(&mut app, ":al");
+    let n = palette(&app).rows.len();
+    assert!(n >= 5);
+    key(&mut app, KeyCode::Down);
+    key(&mut app, KeyCode::Down);
+    assert_eq!(palette(&app).sel, 2);
+    key(&mut app, KeyCode::Up);
+    assert_eq!(palette(&app).sel, 1);
+    let second = palette(&app).rows[1].number.clone();
+    enter(&mut app);
+    assert_eq!(app.cur.surah.to_string(), second);
+    keys(&mut app, ":al");
+    key(&mut app, KeyCode::Up);
+    assert_eq!(palette(&app).sel, n - 1);
+    // Typing resets the selection.
+    keys(&mut app, "-");
+    assert_eq!(palette(&app).sel, 0);
+}
+
+#[test]
+fn palette_reports_bad_input_and_does_not_move() {
+    for bad in ["2:300", "99", "13:1", "p 9999", "p 0", "j 99", "j 0", "zzzz", "0:1", "2:0"] {
+        let mut app = demo_app();
+        keys(&mut app, ":");
+        keys(&mut app, bad);
+        let p = palette(&app);
+        assert!(p.rows.is_empty(), "{bad}: {:?}", p.rows);
+        assert!(p.error.is_some(), "{bad}");
+        enter(&mut app);
+        assert_eq!((app.cur, app.page), (r(1, 1), 1), "{bad}");
+        assert!(is_error(&app), "{bad}");
+    }
+    let mut app = demo_app();
+    keys(&mut app, ":2:300");
+    assert_eq!(palette(&app).error.as_deref(), Some("no ayah 2:300: Al-Baqarah has 286 ayahs"));
+}
+
+#[test]
+fn palette_runs_commands() {
+    let mut app = demo_app();
+    keys(&mut app, ":q");
+    assert_eq!(palette(&app).rows[0].title, ":q");
+    enter(&mut app);
+    assert!(app.quit);
+
+    let mut app = demo_app();
+    keys(&mut app, ":set theme night");
+    enter(&mut app);
+    assert_eq!(app.theme, PageTheme::Night);
+    keys(&mut app, ":set theme cream");
+    enter(&mut app);
+    assert_eq!(app.theme, PageTheme::Cream);
+
+    for (typed, kind) in [("kitty", GfxKind::Kitty), ("blocks", GfxKind::Blocks), ("text", GfxKind::Text)] {
+        keys(&mut app, ":set gfx ");
+        keys(&mut app, typed);
+        enter(&mut app);
+        assert_eq!(app.take_effects(), vec![Effect::SetGfx(kind)]);
+    }
+
+    keys(&mut app, ":doctor");
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::Doctor));
+    keys(&mut app, "x");
+    assert!(matches!(app.overlay, Overlay::None));
+    assert!(!app.quit);
+}
+
+#[test]
+fn palette_offers_completions_for_commands() {
+    let mut app = demo_app();
+    keys(&mut app, ":set");
+    let titles: Vec<String> = palette(&app).rows.iter().map(|r| r.title.clone()).collect();
+    assert!(titles.contains(&":set gfx kitty".to_string()), "{titles:?}");
+    assert!(titles.contains(&":set theme night".to_string()));
+    assert!(palette(&app).rows.iter().all(|r| r.section == Section::Commands));
+    keys(&mut app, " gfx x");
+    assert!(palette(&app).rows.is_empty());
+    assert!(palette(&app).error.as_deref().unwrap().contains("unknown renderer"));
+    enter(&mut app);
+    assert!(app.take_effects().is_empty());
+}
+
+#[test]
+fn palette_closes_on_esc_and_on_backspace_when_empty() {
+    let mut app = demo_app();
+    keys(&mut app, ":ab");
+    key(&mut app, KeyCode::Backspace);
+    key(&mut app, KeyCode::Backspace);
+    assert!(matches!(app.overlay, Overlay::Palette(_)));
+    key(&mut app, KeyCode::Backspace);
+    assert!(matches!(app.overlay, Overlay::None));
+    keys(&mut app, ":2:255");
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.cur, r(1, 1));
+    // Keys typed in the palette are not commands: q must not quit.
+    keys(&mut app, ":qj");
+    assert!(!app.quit);
+    ctrl(&mut app, 'u');
+    assert_eq!(palette(&app).input, "");
+}
+
+#[test]
+fn palette_slash_starts_a_search() {
+    let mut app = demo_app();
+    keys(&mut app, ":/merciful");
+    assert_eq!(palette(&app).rows[0].detail, "search text");
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Search);
+    assert_eq!(app.search.query, "merciful");
+    assert_eq!(app.search.hits.len(), 2);
+    assert!(!app.search.editing);
+}
+
+// -- marks, clipboard, view -----------------------------------------------------
+
+#[test]
+fn marks_are_set_and_jumped_to() {
+    let mut app = demo_app();
+    app.goto(r(2, 255)).unwrap();
+    keys(&mut app, "m");
+    assert_eq!(app.pending, Pending::Mark);
+    keys(&mut app, "a");
+    assert_eq!(app.marks.get(&'a'), Some(&r(2, 255)));
+    assert_eq!(app.take_effects(), vec![Effect::Save]);
+    assert_eq!(message(&app), "marked 2:255 as a");
+
+    app.goto(r(5, 3)).unwrap();
+    keys(&mut app, "mB");
+    keys(&mut app, "'");
+    assert!(matches!(app.overlay, Overlay::Marks { .. }));
+    keys(&mut app, "a");
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.cur, r(2, 255));
+    // Jumping to a mark is a jump.
+    ctrl(&mut app, 'o');
+    assert_eq!(app.cur, r(5, 3));
+    // '' goes back as well.
+    keys(&mut app, "'a");
+    keys(&mut app, "''");
+    assert_eq!(app.cur, r(5, 3));
+}
+
+#[test]
+fn marks_edge_cases() {
+    let mut app = demo_app();
+    keys(&mut app, "'");
+    assert!(matches!(app.overlay, Overlay::None));
+    assert!(message(&app).starts_with("no marks yet"));
+    // m then a non-letter cancels.
+    keys(&mut app, "m1");
+    assert!(app.marks.is_empty());
+    assert_eq!(message(&app), "mark cancelled");
+    assert_eq!(app.count, None);
+    keys(&mut app, "ma");
+    keys(&mut app, "'z");
+    assert_eq!(message(&app), "no mark z");
+    // Remove from the list.
+    keys(&mut app, "'");
+    key(&mut app, KeyCode::Backspace);
+    assert!(app.marks.is_empty());
+    assert!(matches!(app.overlay, Overlay::None));
+    // Enter jumps to the selected mark.
+    app.goto(r(3, 3)).unwrap();
+    keys(&mut app, "mc");
+    app.goto(r(1, 1)).unwrap();
+    keys(&mut app, "'");
+    enter(&mut app);
+    assert_eq!(app.cur, r(3, 3));
+}
+
+#[test]
+fn y_copies_the_reference_and_big_y_the_text() {
+    let mut app = demo_app();
+    app.goto(r(1, 5)).unwrap();
+    keys(&mut app, "y");
+    assert_eq!(app.take_effects(), vec![Effect::Copy("1:5".to_string())]);
+    keys(&mut app, "Y");
+    let text = app.store.ayah(r(1, 5)).unwrap().text;
+    assert_eq!(app.take_effects(), vec![Effect::Copy(text)]);
+}
+
+#[test]
+fn theme_and_size_keys() {
+    let mut app = demo_app();
+    keys(&mut app, "c");
+    assert_eq!(app.theme, PageTheme::Night);
+    keys(&mut app, "c");
+    assert_eq!(app.theme, PageTheme::Cream);
+    keys(&mut app, "++");
+    assert_eq!(app.scale, 2);
+    keys(&mut app, "---");
+    assert_eq!(app.scale, -1);
+    for _ in 0..20 {
+        keys(&mut app, "+");
+    }
+    assert_eq!(app.scale, SCALE_MAX);
+    for _ in 0..30 {
+        keys(&mut app, "-");
+    }
+    assert_eq!(app.scale, SCALE_MIN);
+    assert!(app.zoom() < 1.0);
+}
+
+#[test]
+fn saved_state_round_trips_through_a_new_app() {
+    let mut app = demo_app();
+    app.goto(r(3, 7)).unwrap();
+    keys(&mut app, "mac+");
+    let saved = app.saved();
+    let again = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved: saved.clone(), ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(again.cur, r(3, 7));
+    assert_eq!(again.theme, PageTheme::Night);
+    assert_eq!(again.scale, 1);
+    assert_eq!(again.marks.get(&'a'), Some(&r(3, 7)));
+    assert_eq!(again.saved(), saved);
+}
+
+#[test]
+fn start_options_and_stale_saved_positions() {
+    let open = |opts: AppOptions| {
+        App::new(Box::new(DemoStore::new()), Box::new(DemoRenderer::new()), Box::new(HalfBlocks::new(None)), opts).unwrap()
+    };
+    let app = open(AppOptions { start: Some(Start::Ayah(r(2, 255))), ..Default::default() });
+    assert_eq!(app.cur, r(2, 255));
+    let app = open(AppOptions { start: Some(Start::Page(4)), ..Default::default() });
+    assert_eq!(app.page, 4);
+    // A bad start is reported and the app still opens.
+    let app = open(AppOptions { start: Some(Start::Ayah(r(99, 1))), ..Default::default() });
+    assert_eq!(app.cur, r(1, 1));
+    assert!(is_error(&app));
+    let app = open(AppOptions { start: Some(Start::Page(9999)), ..Default::default() });
+    assert_eq!(app.page, 1);
+    assert!(is_error(&app));
+    // A saved position that no longer exists is dropped quietly.
+    let saved = Saved { last: Some(r(114, 6)), ..Default::default() };
+    let app = open(AppOptions { saved, ..Default::default() });
+    assert_eq!(app.cur, r(1, 1));
+    assert!(app.message.is_none());
+    // The command line wins over the saved position.
+    let saved = Saved { last: Some(r(3, 3)), ..Default::default() };
+    let app = open(AppOptions { saved, start: Some(Start::Ayah(r(2, 2))), ..Default::default() });
+    assert_eq!(app.cur, r(2, 2));
+}
+
+// -- study --------------------------------------------------------------------
+
+#[test]
+fn v_toggles_study_and_w_b_move_by_word() {
+    let mut app = demo_app();
+    app.goto(r(1, 5)).unwrap();
+    keys(&mut app, "w");
+    assert_eq!(app.word, 0, "w does nothing in the page view");
+    keys(&mut app, "v");
+    assert_eq!(app.mode, Mode::Study);
+    keys(&mut app, "ww");
+    assert_eq!(app.word, 2);
+    keys(&mut app, "b");
+    assert_eq!(app.word, 1);
+    // Past the last word: on to the next ayah.
+    keys(&mut app, "www");
+    assert_eq!((app.cur, app.word), (r(1, 6), 0));
+    // Before the first word: the last word of the previous ayah.
+    keys(&mut app, "b");
+    assert_eq!((app.cur, app.word), (r(1, 5), 3));
+    // Moving by ayah resets the word.
+    keys(&mut app, "j");
+    assert_eq!((app.cur, app.word), (r(1, 6), 0));
+    keys(&mut app, "v");
+    assert_eq!(app.mode, Mode::Reader);
+}
+
+#[test]
+fn word_motion_stops_at_the_ends() {
+    let mut app = demo_app();
+    keys(&mut app, "vb");
+    assert_eq!((app.cur, app.word), (r(1, 1), 0));
+    app.goto(r(12, 111)).unwrap();
+    keys(&mut app, "999w");
+    assert_eq!(app.cur, r(12, 111));
+    let last = app.word_count(r(12, 111)) - 1;
+    assert_eq!(app.word, last);
+}
+
+// -- search -------------------------------------------------------------------
+
+#[test]
+fn search_finds_and_opens_results() {
+    let mut app = demo_app();
+    app.goto(r(2, 10)).unwrap();
+    keys(&mut app, "/");
+    assert_eq!(app.mode, Mode::Search);
+    assert!(app.search.editing);
+    keys(&mut app, "beneficent");
+    // Results arrive as the query is typed.
+    assert_eq!(app.search.hits.iter().map(|h| h.at).collect::<Vec<_>>(), vec![r(1, 1), r(1, 3)]);
+    enter(&mut app);
+    assert!(!app.search.editing);
+    keys(&mut app, "j");
+    assert_eq!(app.search.sel, 1);
+    keys(&mut app, "j");
+    assert_eq!(app.search.sel, 1, "clamped at the last result");
+    assert_eq!(app.target_ayah(), r(1, 3));
+    enter(&mut app);
+    assert_eq!((app.mode, app.cur), (Mode::Reader, r(1, 3)));
+    // Opening a result is a jump.
+    ctrl(&mut app, 'o');
+    assert_eq!(app.cur, r(2, 10));
+}
+
+#[test]
+fn n_and_big_n_walk_the_matches() {
+    let mut app = demo_app();
+    keys(&mut app, "n");
+    assert!(message(&app).starts_with("nothing searched yet"));
+    keys(&mut app, "/beneficent");
+    enter(&mut app);
+    enter(&mut app);
+    assert_eq!(app.cur, r(1, 1));
+    keys(&mut app, "n");
+    assert_eq!(app.cur, r(1, 3));
+    assert_eq!(message(&app), "match 2 of 2");
+    keys(&mut app, "n");
+    assert_eq!(app.cur, r(1, 1), "wraps around");
+    keys(&mut app, "N");
+    assert_eq!(app.cur, r(1, 3));
+    // From somewhere else, n finds the next match after the cursor.
+    app.goto(r(1, 2)).unwrap();
+    keys(&mut app, "n");
+    assert_eq!(app.cur, r(1, 3));
+    app.goto(r(1, 2)).unwrap();
+    keys(&mut app, "N");
+    assert_eq!(app.cur, r(1, 1));
+}
+
+#[test]
+fn tab_switches_scope_and_esc_goes_back() {
+    let mut app = demo_app();
+    keys(&mut app, "v/");
+    keys(&mut app, "lorem");
+    assert!(app.search.hits.len() > 10);
+    assert_eq!(app.search.scope, SearchScope::Translation);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.search.scope, SearchScope::Arabic);
+    assert!(!app.search.hits.is_empty());
+    assert_eq!(app.search.ran, Some(("lorem".to_string(), SearchScope::Arabic)));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Study, "esc returns to the screen search was opened from");
+}
+
+#[test]
+fn search_with_no_match_says_so() {
+    let mut app = demo_app();
+    keys(&mut app, "/qqqqq");
+    enter(&mut app);
+    assert!(app.search.editing);
+    assert_eq!(message(&app), "no match for \"qqqqq\"");
+    // Empty query + Enter leaves the search.
+    ctrl(&mut app, 'u');
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Reader);
+}
+
+#[test]
+fn search_results_can_be_marked_copied_and_opened_in_study() {
+    let mut app = demo_app();
+    keys(&mut app, "/beneficent");
+    enter(&mut app);
+    keys(&mut app, "jy");
+    assert_eq!(app.take_effects(), vec![Effect::Copy("1:3".to_string())]);
+    keys(&mut app, "ms");
+    assert_eq!(app.marks.get(&'s'), Some(&r(1, 3)));
+    keys(&mut app, "v");
+    assert_eq!((app.mode, app.cur), (Mode::Study, r(1, 3)));
+    // q in the result list leaves the search, not the app.
+    keys(&mut app, "/beneficent");
+    enter(&mut app);
+    keys(&mut app, "q");
+    assert!(!app.quit);
+    assert_eq!(app.mode, Mode::Study);
+}
+
+// -- overlays and misc -----------------------------------------------------------
+
+#[test]
+fn help_opens_filters_and_closes() {
+    let mut app = demo_app();
+    keys(&mut app, "?");
+    assert!(matches!(app.overlay, Overlay::Help(_)));
+    keys(&mut app, "/page");
+    match &app.overlay {
+        Overlay::Help(h) => assert_eq!((h.filter.as_str(), h.filtering), ("page", true)),
+        other => panic!("{other:?}"),
+    }
+    // q while filtering is text, not quit.
+    keys(&mut app, "q");
+    assert!(!app.quit);
+    key(&mut app, KeyCode::Esc);
+    match &app.overlay {
+        Overlay::Help(h) => assert_eq!((h.filter.as_str(), h.filtering), ("", false)),
+        other => panic!("{other:?}"),
+    }
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.cur, r(1, 1));
+}
+
+#[test]
+fn q_and_ctrl_c_quit() {
+    let mut app = demo_app();
+    keys(&mut app, "q");
+    assert!(app.quit);
+    let mut app = demo_app();
+    keys(&mut app, ":");
+    ctrl(&mut app, 'c');
+    assert!(app.quit);
+}
+
+#[test]
+fn key_releases_are_ignored() {
+    let mut app = demo_app();
+    let release = KeyEvent {
+        code: KeyCode::Char('j'),
+        modifiers: KeyModifiers::NONE,
+        kind: KeyEventKind::Release,
+        state: KeyEventState::NONE,
+    };
+    app.handle(&Event::Key(release));
+    assert_eq!(app.cur, r(1, 1));
+    app.handle(&Event::Key(KeyEvent::new(KeyCode::Char('j'), KeyModifiers::NONE)));
+    assert_eq!(app.cur, r(1, 2));
+    app.handle(&Event::FocusGained);
+    assert_eq!(app.cur, r(1, 2));
+}
+
+#[test]
+fn keys_for_features_not_built_say_so() {
+    let mut app = demo_app();
+    for k in [' ', 't', 'r', 'T', 'R'] {
+        keys(&mut app, &k.to_string());
+        assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
+        assert_eq!(app.cur, r(1, 1));
+    }
+}
+
+#[test]
+fn titles_follow_the_screen() {
+    let mut app = demo_app();
+    assert_eq!(app.title(), "tq — Al-Fātiḥah · page 1");
+    keys(&mut app, "v");
+    assert_eq!(app.title(), "tq — Al-Fātiḥah · study");
+    keys(&mut app, ":");
+    assert_eq!(app.title(), "tq — jump");
+}
