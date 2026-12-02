@@ -63,6 +63,8 @@ pub struct Word {
     /// Sequential id within the mushaf layout. Lines refer to id ranges.
     pub id: u32,
     pub at: AyahRef,
+    /// Mushaf page this word sits on (selects the page font for `glyph`).
+    pub page: PageNo,
     /// 1-based position inside the ayah (the end marker comes last).
     pub position: u16,
     pub kind: WordKind,
