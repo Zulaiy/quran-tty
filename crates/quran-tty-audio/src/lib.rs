@@ -155,10 +155,4 @@ mod tests {
         assert_eq!(program_file_names("npm", true), ["npm.exe", "npm.cmd", "npm.bat", "npm"]);
         assert_eq!(program_file_names("npm", false), ["npm"]);
     }
-
-    #[test]
-    fn windows_tries_the_names_it_can_start_first() {
-        assert_eq!(program_file_names("npm", true), ["npm.exe", "npm.cmd", "npm.bat", "npm"]);
-        assert_eq!(program_file_names("npm", false), ["npm"]);
-    }
 }
