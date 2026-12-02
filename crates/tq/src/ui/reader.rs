@@ -204,7 +204,17 @@ fn ayah_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
     // Leave room for the facts below when the translation is very long.
     let budget = inner.height.saturating_sub(16).max(3);
     match &ayah.translation {
-        Some(t) => col.para(buf, t, fg(theme::BRIGHT), budget),
+        Some(t) => {
+            col.para(buf, t, fg(theme::BRIGHT), budget);
+            // Whose words these are, as the mockup shows: "— Pickthall (1930)".
+            if let Some(info) = app.primary_info() {
+                let credit = match info.year {
+                    Some(y) => format!("— {} ({y})", info.name),
+                    None => format!("— {}", info.name),
+                };
+                col.line(buf, &credit, fg(theme::DIM));
+            }
+        }
         None => col.line(buf, "no translation installed", fg(theme::DIM)),
     }
     if let Some(t) = &ayah.transliteration {

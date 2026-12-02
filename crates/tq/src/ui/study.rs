@@ -25,7 +25,7 @@ const CARD_GAP: u16 = 1;
 /// Card rows shown at once (a long ayah has more words than fit).
 const CARD_ROWS: usize = 2;
 
-enum Arabic {
+pub(super) enum Arabic {
     /// `top`: pixels scrolled off when the image is taller than `rows`.
     Image { img: Image, rows: u16, top: u32 },
     Text(Vec<String>),
@@ -33,7 +33,7 @@ enum Arabic {
 }
 
 impl Arabic {
-    fn rows(&self) -> u16 {
+    pub(super) fn rows(&self) -> u16 {
         match self {
             Arabic::Image { rows, .. } => *rows,
             Arabic::Text(lines) => lines.len() as u16,
@@ -107,7 +107,7 @@ fn font_px(app: &App, lines: f32) -> f32 {
 }
 
 /// The Arabic of an ayah, sized for `content_w` cells.
-fn arabic_of(app: &mut App, at: AyahRef, selected: bool, content_w: u16, max_rows: u16) -> Arabic {
+pub(super) fn arabic_of(app: &mut App, at: AyahRef, selected: bool, content_w: u16, max_rows: u16) -> Arabic {
     let all = match app.words_of(at) {
         Ok(w) => w,
         Err(e) => return Arabic::Failed(e.to_string()),
@@ -211,7 +211,7 @@ fn plan_row(app: &mut App, at: AyahRef, selected: bool, content_w: u16, body_h: 
 }
 
 /// Draw an Arabic block right-aligned in `area` (already clipped in height).
-fn draw_arabic(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, arabic: &Arabic, style: Style) {
+pub(super) fn draw_arabic(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, arabic: &Arabic, style: Style) {
     match arabic {
         Arabic::Image { img, top, .. } => {
             let (cw, ch) = app.gfx().cell_px();

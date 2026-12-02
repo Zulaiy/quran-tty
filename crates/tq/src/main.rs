@@ -22,7 +22,8 @@ use tq::demo::{DemoRenderer, DemoStore};
 use tq::doctor::{self, Check};
 use tq::gfx::{self, Selection, TermEnv};
 use tq::probe::{self, Probe};
-use tq::{persist, setup, text};
+use tq::setup::Fetch;
+use tq::{persist, setup, text, translations};
 
 /// The data layer and the renderer the app runs on.
 struct Backends {
@@ -283,6 +284,24 @@ fn run(args: Args) -> Result<()> {
                                 app.notify(format!("could not save to {}: {e}", path.display()), true);
                             }
                         }
+                    }
+                    Effect::FetchCatalogue => {
+                        // The popup already says it is fetching; show that
+                        // before the network call blocks.
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        let result = setup::Http::new()
+                            .get(translations::CATALOGUE_URL, 4 << 20)
+                            .and_then(|json| translations::parse_catalogue(&json));
+                        app.catalogue_loaded(result);
+                    }
+                    Effect::FetchTranslation(item) => {
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        let result = setup::Http::new()
+                            .get(&translations::texts_url(item.resource_id), 32 << 20)
+                            .and_then(|json| translations::parse_texts(&json));
+                        app.translation_fetched(&item, result);
                     }
                     Effect::SetGfx(kind) => {
                         app.hide_images(terminal.backend_mut())?;

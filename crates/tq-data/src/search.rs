@@ -73,7 +73,7 @@ pub(crate) fn translation(store: &Store, query: &str, limit: usize) -> Result<Ve
         args.push(sql_limit(limit));
         sql.push_str(&format!(" ORDER BY surah, ayah LIMIT ?{}", args.len()));
 
-        let mut st = store.conn().prepare_cached(&sql)?;
+        let mut st = store.translation_conn().prepare_cached(&sql)?;
         let rows = st.query_map(params_from_iter(args.iter()), |r| {
             Ok((AyahRef::new(r.get(0)?, r.get(1)?), r.get::<_, String>(2)?))
         })?;

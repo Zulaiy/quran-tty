@@ -16,7 +16,7 @@ use anyhow::{anyhow, bail};
 use tq_core::{
     Ayah, AyahRef, Bitmap, Line, LineKind, MushafInfo, Page, PageMeta, PageNo, PageOptions,
     PageRenderer, QuranStore, Rect, Rendered, Result, Revelation, Rgba, SearchHit, SearchScope,
-    Surah, TextOptions, Word, WordBox, WordInfo, WordKind,
+    Surah, TextOptions, Translation, Word, WordBox, WordInfo, WordKind,
 };
 
 #[path = "demo_fatiha.rs"]
@@ -126,6 +126,27 @@ pub struct DemoStore {
     ayahs: Vec<DemoAyah>,
     index: HashMap<AyahRef, usize>,
     pages: Vec<Page>,
+    /// Translations beyond the first (which lives in `Ayah::translation`).
+    extra: Vec<(Translation, Vec<String>)>,
+    primary: String,
+}
+
+/// Id of the demo's own translation.
+pub const DEMO_TRANSLATION: &str = "demo.a";
+/// Id of a second demo translation, so there is something to compare.
+pub const DEMO_TRANSLATION_B: &str = "demo.b";
+
+fn demo_translation(id: &str, name: &str, builtin: bool) -> Translation {
+    Translation {
+        id: id.into(),
+        name: name.into(),
+        translator: "Demo data".into(),
+        language: "english".into(),
+        year: None,
+        rtl: false,
+        licence: "demo text, not a translation".into(),
+        builtin,
+    }
 }
 
 impl Default for DemoStore {
@@ -346,7 +367,13 @@ impl DemoStore {
             ayahs,
             index,
             pages,
+            extra: Vec::new(),
+            primary: DEMO_TRANSLATION.to_string(),
         };
+        // A second wording for every ayah, so translations can be compared.
+        let second: Vec<String> =
+            me.ayahs.iter().map(|a| format!("Demo B, a second wording for {}.", a.ayah.at)).collect();
+        me.extra.push((demo_translation(DEMO_TRANSLATION_B, "Demo B", true), second));
         for i in 0..me.surahs.len() {
             let at = AyahRef::new(me.surahs[i].number, 1);
             me.surahs[i].first_page = me.ayahs[me.index[&at]].ayah.page;
@@ -423,7 +450,72 @@ fn fold_plain(s: &str) -> Vec<(char, usize)> {
     s.char_indices().map(|(i, c)| (c.to_lowercase().next().unwrap_or(c), i)).collect()
 }
 
+impl DemoStore {
+    /// `Ayah::translation` follows the primary translation.
+    fn with_primary(&self, mut ayah: Ayah) -> Ayah {
+        if self.primary != DEMO_TRANSLATION {
+            ayah.translation = self.text_of(&self.primary, ayah.at);
+        }
+        ayah
+    }
+
+    fn text_of(&self, id: &str, at: AyahRef) -> Option<String> {
+        let i = *self.index.get(&at)?;
+        if id == DEMO_TRANSLATION {
+            return self.ayahs[i].ayah.translation.clone();
+        }
+        self.extra.iter().find(|(t, _)| t.id == id).and_then(|(_, texts)| texts.get(i).cloned())
+    }
+}
+
 impl QuranStore for DemoStore {
+    fn translations(&self) -> Result<Vec<Translation>> {
+        let mut all = vec![demo_translation(DEMO_TRANSLATION, "Demo A", true)];
+        all.extend(self.extra.iter().map(|(t, _)| t.clone()));
+        Ok(all)
+    }
+
+    fn primary_translation(&self) -> Option<String> {
+        Some(self.primary.clone())
+    }
+
+    fn set_primary_translation(&mut self, id: &str) -> Result<()> {
+        if !self.translations()?.iter().any(|t| t.id == id) {
+            bail!("translation {id:?} is not installed");
+        }
+        self.primary = id.to_string();
+        Ok(())
+    }
+
+    fn translation_text(&self, id: &str, at: AyahRef) -> Result<Option<String>> {
+        Ok(self.text_of(id, at))
+    }
+
+    fn install_translation(&mut self, translation: &Translation, texts: &[String]) -> Result<()> {
+        if texts.len() != self.ayahs.len() {
+            bail!("a translation needs {} ayahs, this one has {}", self.ayahs.len(), texts.len());
+        }
+        if translation.id == DEMO_TRANSLATION || translation.id == DEMO_TRANSLATION_B {
+            bail!("{:?} is built in", translation.id);
+        }
+        self.extra.retain(|(t, _)| t.id != translation.id);
+        self.extra.push((Translation { builtin: false, ..translation.clone() }, texts.to_vec()));
+        Ok(())
+    }
+
+    fn remove_translation(&mut self, id: &str) -> Result<()> {
+        match self.extra.iter().position(|(t, _)| t.id == id && !t.builtin) {
+            Some(i) => {
+                self.extra.remove(i);
+                if self.primary == id {
+                    self.primary = DEMO_TRANSLATION.to_string();
+                }
+                Ok(())
+            }
+            None => bail!("translation {id:?} cannot be removed"),
+        }
+    }
+
     fn mushaf(&self) -> Result<MushafInfo> {
         Ok(self.info.clone())
     }
@@ -455,12 +547,16 @@ impl QuranStore for DemoStore {
     }
 
     fn ayah(&self, at: AyahRef) -> Result<Ayah> {
-        Ok(self.get(at)?.ayah.clone())
+        Ok(self.with_primary(self.get(at)?.ayah.clone()))
     }
 
     fn surah_ayahs(&self, surah: u16) -> Result<Vec<Ayah>> {
-        let found: Vec<Ayah> =
-            self.ayahs.iter().filter(|a| a.ayah.at.surah == surah).map(|a| a.ayah.clone()).collect();
+        let found: Vec<Ayah> = self
+            .ayahs
+            .iter()
+            .filter(|a| a.ayah.at.surah == surah)
+            .map(|a| self.with_primary(a.ayah.clone()))
+            .collect();
         if found.is_empty() {
             bail!("no surah {surah} in the demo data");
         }

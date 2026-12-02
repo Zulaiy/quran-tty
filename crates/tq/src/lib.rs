@@ -35,6 +35,7 @@ pub mod probe;
 pub mod setup;
 pub mod text;
 pub mod theme;
+pub mod translations;
 pub mod app;
 pub mod doctor;
 pub mod ui;

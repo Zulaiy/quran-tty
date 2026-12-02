@@ -78,12 +78,17 @@ pub enum Command {
     SetTheme(PageTheme),
     /// `:set pages ltr` makes `l` turn the page forward instead of `h`.
     SetPages { ltr: bool },
+    /// `:translation` opens the compare view; `:translation add` also opens
+    /// the list of translations on offer.
+    Translation { add: bool },
 }
 
 /// The commands the palette lists, with what they do.
 pub const COMMANDS: &[(&str, &str)] = &[
     ("q", "quit"),
     ("doctor", "check this terminal"),
+    ("translation", "compare and choose translations"),
+    ("translation add", "add a translation"),
     ("set gfx kitty", "pick a renderer"),
     ("set gfx blocks", "pick a renderer"),
     ("set gfx text", "pick a renderer"),
@@ -103,6 +108,11 @@ pub fn parse_command(input: &str) -> Option<Result<Command, String>> {
         "q" | "quit" | "q!" if rest.is_empty() => Some(Ok(Command::Quit)),
         "doctor" if rest.is_empty() => Some(Ok(Command::Doctor)),
         "help" if rest.is_empty() => Some(Ok(Command::Help)),
+        "translation" | "translations" => Some(match rest.as_slice() {
+            [] => Ok(Command::Translation { add: false }),
+            ["add"] => Ok(Command::Translation { add: true }),
+            _ => Err("try :translation or :translation add".to_string()),
+        }),
         "set" => Some(match rest.as_slice() {
             ["gfx", v] => GfxKind::parse(v)
                 .map(Command::SetGfx)

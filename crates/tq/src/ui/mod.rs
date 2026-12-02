@@ -12,6 +12,7 @@ use crate::gfx::{GfxKind, Paint};
 use crate::theme;
 
 pub mod chrome;
+mod compare;
 pub mod image;
 mod overlays;
 mod reader;
@@ -50,6 +51,8 @@ pub mod slots {
     pub const SEARCH_ROW: u32 = 400;
     /// Search: the preview.
     pub const PREVIEW: u32 = 500;
+    /// Compare view: the ayah's Arabic.
+    pub const COMPARE_AYAH: u32 = 600;
 }
 
 /// Mushaf page proportions, width over height, in pixels.
@@ -106,6 +109,7 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         Mode::Reader => reader::draw(app, buf, area, body),
         Mode::Study => study::draw(app, buf, body),
         Mode::Search => search::draw(app, buf, body),
+        Mode::Compare => compare::draw(app, buf, body),
     };
     let pending = pending_label(app);
     if !pending.is_empty() {

@@ -18,6 +18,10 @@ pub struct Saved {
     pub scale: Option<i8>,
     /// `:set pages ltr` was chosen.
     pub pages_ltr: Option<bool>,
+    /// Id of the primary translation.
+    pub translation: Option<String>,
+    /// Ids of installed translations hidden from the compare view.
+    pub hidden: Vec<String>,
     pub marks: BTreeMap<char, AyahRef>,
 }
 
@@ -35,6 +39,12 @@ impl Saved {
         }
         if let Some(ltr) = self.pages_ltr {
             s.push_str(&format!("pages = \"{}\"\n", if ltr { "ltr" } else { "rtl" }));
+        }
+        if let Some(id) = &self.translation {
+            s.push_str(&format!("translation = \"{id}\"\n"));
+        }
+        if !self.hidden.is_empty() {
+            s.push_str(&format!("hidden = \"{}\"\n", self.hidden.join(",")));
         }
         if !self.marks.is_empty() {
             s.push_str("\n[marks]\n");
@@ -71,6 +81,10 @@ impl Saved {
                         "rtl" => Some(false),
                         _ => None,
                     }
+                }
+                ("", "translation") if !value.is_empty() => out.translation = Some(value.to_string()),
+                ("", "hidden") => {
+                    out.hidden = value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_string).collect();
                 }
                 ("marks", k) => {
                     let mut chars = k.chars();
@@ -131,6 +145,8 @@ mod tests {
             theme: Some(PageTheme::Night),
             scale: Some(-2),
             pages_ltr: Some(true),
+            translation: Some("qc.20".to_string()),
+            hidden: vec!["en.pickthall".to_string(), "qc.32".to_string()],
             marks: BTreeMap::new(),
         };
         s.marks.insert('a', AyahRef::new(18, 10));

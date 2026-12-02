@@ -39,6 +39,15 @@ impl Default for SearchState {
 }
 
 impl SearchState {
+    /// The searched text changed (another primary translation): forget the
+    /// results so the next search runs afresh.
+    pub fn invalidate(&mut self) {
+        self.hits.clear();
+        self.sel = 0;
+        self.ran = None;
+        self.error = None;
+    }
+
     /// The store returned as many hits as were asked for; there may be more.
     pub fn capped(&self) -> bool {
         self.hits.len() >= SEARCH_LIMIT

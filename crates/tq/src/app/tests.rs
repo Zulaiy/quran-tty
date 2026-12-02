@@ -828,7 +828,7 @@ fn key_releases_are_ignored() {
 #[test]
 fn keys_for_features_not_built_say_so() {
     let mut app = demo_app();
-    for k in [' ', 't', 'r', 'T', 'R'] {
+    for k in [' ', 't', 'r', 'R'] {
         keys(&mut app, &k.to_string());
         assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
         assert_eq!(app.cur, r(1, 1));
@@ -843,4 +843,205 @@ fn titles_follow_the_screen() {
     assert_eq!(app.title(), "tq — Al-Fātiḥah · study");
     keys(&mut app, ":");
     assert_eq!(app.title(), "tq — jump");
+}
+
+// -- comparing translations ---------------------------------------------------
+
+use crate::demo::{DEMO_TRANSLATION, DEMO_TRANSLATION_B};
+use crate::translations::CatalogueItem;
+
+fn catalogue_item(id: u32, name: &str, language: &str) -> CatalogueItem {
+    CatalogueItem { resource_id: id, name: name.into(), author: format!("{name} author"), language: language.into() }
+}
+
+/// One line per ayah of the demo mushaf.
+fn demo_texts(app: &App, tag: &str) -> Vec<String> {
+    let count: usize = app.surahs.iter().map(|s| s.ayah_count as usize).sum();
+    (1..=count).map(|n| format!("{tag} line {n}")).collect()
+}
+
+#[test]
+fn t_opens_compare_and_esc_returns_to_where_it_came_from() {
+    let mut app = demo_app();
+    assert_eq!(app.translations.len(), 2);
+    assert_eq!(app.primary.as_deref(), Some(DEMO_TRANSLATION));
+    keys(&mut app, "T");
+    assert_eq!(app.mode, Mode::Compare);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Reader);
+    // From the study view it goes back to the study view.
+    keys(&mut app, "vT");
+    assert_eq!(app.mode, Mode::Compare);
+    keys(&mut app, "T");
+    assert_eq!(app.mode, Mode::Study);
+}
+
+#[test]
+fn compare_moves_between_translations_and_ayahs() {
+    let mut app = demo_app();
+    keys(&mut app, "T");
+    assert_eq!(app.compare_sel, 0);
+    keys(&mut app, "j");
+    assert_eq!(app.compare_sel, 1);
+    keys(&mut app, "jjj");
+    assert_eq!(app.compare_sel, 1, "stops at the last translation");
+    keys(&mut app, "k");
+    assert_eq!(app.compare_sel, 0);
+    // J and K move the ayah, not the list.
+    keys(&mut app, "JJ");
+    assert_eq!(app.cur, r(1, 3));
+    keys(&mut app, "K");
+    assert_eq!((app.cur, app.compare_sel), (r(1, 2), 0));
+    // Keys shared with the other views still work from here.
+    keys(&mut app, ":");
+    assert!(matches!(app.overlay, Overlay::Palette(_)));
+}
+
+#[test]
+fn x_hides_and_shows_and_p_changes_the_primary() {
+    let mut app = demo_app();
+    keys(&mut app, "Tj");
+    keys(&mut app, "x");
+    assert!(app.hidden.contains(DEMO_TRANSLATION_B));
+    assert_eq!(app.shown_translations().len(), 1);
+    assert!(app.take_effects().contains(&Effect::Save));
+
+    // Making it primary shows it again and changes the reader's text.
+    let before = app.ayah_data(r(1, 5)).unwrap().translation.clone();
+    keys(&mut app, "P");
+    assert_eq!(app.primary.as_deref(), Some(DEMO_TRANSLATION_B));
+    assert!(!app.hidden.contains(DEMO_TRANSLATION_B));
+    let after = app.ayah_data(r(1, 5)).unwrap().translation.clone();
+    assert_ne!(before, after);
+    assert_eq!(after.as_deref(), Some("Demo B, a second wording for 1:5."));
+    assert!(message(&app).contains("Demo B"));
+    // It is saved and restored.
+    let saved = app.saved();
+    assert_eq!(saved.translation.as_deref(), Some(DEMO_TRANSLATION_B));
+    let again = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved, ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(again.primary.as_deref(), Some(DEMO_TRANSLATION_B));
+}
+
+#[test]
+fn a_saved_translation_that_is_gone_falls_back_quietly() {
+    let saved = crate::persist::Saved { translation: Some("qc.999".into()), hidden: vec!["qc.999".into()], ..Default::default() };
+    let app = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved, ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(app.primary.as_deref(), Some(DEMO_TRANSLATION));
+    assert!(app.hidden.is_empty(), "ids of translations that are gone are dropped");
+}
+
+#[test]
+fn adding_a_translation_goes_through_the_catalogue() {
+    let mut app = demo_app();
+    keys(&mut app, "Ta");
+    assert!(matches!(&app.overlay, Overlay::Catalogue(c) if c.status == CatalogueStatus::Loading));
+    assert_eq!(app.take_effects(), vec![Effect::FetchCatalogue]);
+
+    // The list arrives; typing filters it.
+    let items = vec![
+        catalogue_item(20, "Saheeh International", "english"),
+        catalogue_item(32, "Abubakar Gumi", "hausa"),
+        catalogue_item(125, "Mikael Aykyuni", "yoruba"),
+    ];
+    app.catalogue_loaded(Ok(items.clone()));
+    keys(&mut app, "hau");
+    let Overlay::Catalogue(c) = &app.overlay else { panic!("catalogue closed") };
+    assert_eq!(c.visible().iter().map(|i| i.resource_id).collect::<Vec<_>>(), vec![32]);
+
+    // Enter asks for the text.
+    enter(&mut app);
+    assert!(matches!(&app.overlay, Overlay::Catalogue(c) if matches!(c.status, CatalogueStatus::Installing(_))));
+    assert_eq!(app.take_effects(), vec![Effect::FetchTranslation(items[1].clone())]);
+
+    // The text arrives: installed, selected, popup closed.
+    let texts = demo_texts(&app, "Hausa");
+    app.translation_fetched(&items[1], Ok(texts));
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.translations.len(), 3);
+    assert_eq!(app.translations[app.compare_sel].id, "qc.32");
+    assert_eq!(app.store().translation_text("qc.32", r(1, 1)).unwrap().as_deref(), Some("Hausa line 1"));
+    assert!(message(&app).contains("added Abubakar Gumi"));
+
+    // Adding it again is refused politely.
+    keys(&mut app, "a");
+    app.take_effects();
+    app.catalogue_loaded(Ok(items.clone()));
+    keys(&mut app, "hau");
+    enter(&mut app);
+    assert!(message(&app).contains("already installed"));
+    assert!(app.take_effects().is_empty());
+}
+
+#[test]
+fn failures_while_adding_are_reported_and_leave_things_as_they_were() {
+    let mut app = demo_app();
+    keys(&mut app, "Ta");
+    app.catalogue_loaded(Err(anyhow::anyhow!("no network")));
+    assert!(matches!(&app.overlay, Overlay::Catalogue(c) if matches!(&c.status, CatalogueStatus::Failed(e) if e.contains("no network"))));
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Overlay::None));
+
+    // A translation with the wrong number of ayahs is not stored.
+    keys(&mut app, "a");
+    let item = catalogue_item(7, "Short", "english");
+    app.catalogue_loaded(Ok(vec![item.clone()]));
+    enter(&mut app);
+    app.translation_fetched(&item, Ok(vec!["only one".to_string()]));
+    assert!(is_error(&app), "{}", message(&app));
+    assert!(message(&app).contains("could not add Short"));
+    assert_eq!(app.translations.len(), 2);
+    assert!(matches!(&app.overlay, Overlay::Catalogue(c) if c.status == CatalogueStatus::Ready));
+}
+
+#[test]
+fn removing_needs_d_twice_and_spares_built_ins() {
+    let mut app = demo_app();
+    keys(&mut app, "T");
+    keys(&mut app, "d");
+    assert!(message(&app).contains("built in"));
+    assert_eq!(app.translations.len(), 2);
+
+    let item = catalogue_item(20, "Saheeh", "english");
+    let texts = demo_texts(&app, "S");
+    app.translation_fetched(&item, Ok(texts));
+    keys(&mut app, "P");
+    assert_eq!(app.primary.as_deref(), Some("qc.20"));
+    keys(&mut app, "d");
+    assert!(message(&app).contains("press d again"));
+    assert_eq!(app.translations.len(), 3);
+    // Any other key cancels.
+    keys(&mut app, "k");
+    keys(&mut app, "j");
+    keys(&mut app, "d");
+    assert!(message(&app).contains("press d again"));
+    keys(&mut app, "d");
+    assert_eq!(app.translations.len(), 2);
+    assert_eq!(app.primary.as_deref(), Some(DEMO_TRANSLATION), "the primary falls back when it is removed");
+}
+
+#[test]
+fn the_translation_command_opens_compare_and_the_catalogue() {
+    let mut app = demo_app();
+    keys(&mut app, ":translation");
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Compare);
+    assert!(matches!(app.overlay, Overlay::None));
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, ":translation add");
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Compare);
+    assert!(matches!(app.overlay, Overlay::Catalogue(_)));
+    assert_eq!(app.take_effects(), vec![Effect::FetchCatalogue]);
 }

@@ -154,6 +154,42 @@ pub struct Store {
     font_pattern: String,
     translation: Option<String>,
     word_text: WordText,
+    /// `user.db` beside the main database: translations the user added.
+    /// The verified database itself is never written to.
+    user: Option<Connection>,
+    /// The primary translation lives in `user.db`.
+    user_primary: bool,
+}
+
+/// File name of the user's own additions, beside [`DB_FILE`].
+pub const USER_DB_FILE: &str = "user.db";
+
+const USER_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS translations (
+    id         TEXT PRIMARY KEY,
+    language   TEXT NOT NULL,
+    name       TEXT NOT NULL,
+    translator TEXT NOT NULL,
+    year       INTEGER,
+    direction  TEXT NOT NULL DEFAULT 'ltr',
+    licence    TEXT NOT NULL,
+    added_at   TEXT NOT NULL
+) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS translation_texts (
+    translation_id TEXT NOT NULL REFERENCES translations(id),
+    surah          INTEGER NOT NULL,
+    ayah           INTEGER NOT NULL,
+    text           TEXT NOT NULL,
+    text_folded    TEXT NOT NULL,
+    PRIMARY KEY (translation_id, surah, ayah)
+) WITHOUT ROWID;
+";
+
+fn open_user_db(path: &Path) -> Result<Connection> {
+    let conn = Connection::open(path).with_context(|| format!("opening {}", path.display()))?;
+    conn.execute_batch(USER_SCHEMA).with_context(|| format!("preparing {}", path.display()))?;
+    conn.set_prepared_statement_cache_capacity(16);
+    Ok(conn)
 }
 
 impl std::fmt::Debug for Store {
@@ -231,6 +267,10 @@ impl Store {
             Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
             _ => PathBuf::from("."),
         };
+        // Additions from earlier sessions, if any. A damaged file is
+        // ignored rather than stopping the reader from opening.
+        let user_path = data_dir.join(USER_DB_FILE);
+        let user = if user_path.is_file() { open_user_db(&user_path).ok() } else { None };
         Ok(Self {
             conn,
             data_dir,
@@ -238,6 +278,8 @@ impl Store {
             font_pattern,
             translation,
             word_text: WordText::default(),
+            user,
+            user_primary: false,
         })
     }
 
@@ -299,7 +341,145 @@ impl Store {
                 is_default: r.get::<_, i64>(7)? != 0,
             })
         })?;
+        let mut all: Vec<TranslationInfo> = rows.collect::<rusqlite::Result<_>>()?;
+        all.extend(self.user_translations()?);
+        Ok(all)
+    }
+
+    /// Translations the user added (stored in `user.db`), oldest first.
+    pub fn user_translations(&self) -> Result<Vec<TranslationInfo>> {
+        let Some(user) = &self.user else { return Ok(Vec::new()) };
+        let mut st = user.prepare_cached(
+            "SELECT id, language, name, translator, year, direction, licence \
+             FROM translations ORDER BY added_at, id",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(TranslationInfo {
+                id: r.get(0)?,
+                language: r.get(1)?,
+                name: r.get(2)?,
+                translator: r.get(3)?,
+                year: r.get(4)?,
+                rtl: r.get::<_, String>(5)? == "rtl",
+                licence: r.get(6)?,
+                is_default: false,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    fn is_builtin_translation(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .query_row("SELECT 1 FROM translations WHERE id = ?1", [id], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    fn is_user_translation(&self, id: &str) -> Result<bool> {
+        let Some(user) = &self.user else { return Ok(false) };
+        Ok(user.query_row("SELECT 1 FROM translations WHERE id = ?1", [id], |_| Ok(())).optional()?.is_some())
+    }
+
+    /// The connection that holds the primary translation's text.
+    pub(crate) fn translation_conn(&self) -> &Connection {
+        match (&self.user, self.user_primary) {
+            (Some(user), true) => user,
+            _ => &self.conn,
+        }
+    }
+
+    /// Add (or replace) a user translation. `texts` holds one entry per
+    /// ayah, in mushaf order.
+    pub fn add_translation(&mut self, info: &TranslationInfo, texts: &[String]) -> Result<()> {
+        if info.id.trim().is_empty() {
+            bail!("a translation needs an id");
+        }
+        if self.is_builtin_translation(&info.id)? {
+            bail!("{:?} is a built-in translation and cannot be replaced", info.id);
+        }
+        let refs: Vec<(u16, u16)> = {
+            let mut st = self.conn.prepare_cached("SELECT surah, ayah FROM ayahs ORDER BY id")?;
+            let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            rows.collect::<rusqlite::Result<_>>()?
+        };
+        if texts.len() != refs.len() {
+            bail!("a translation needs {} ayahs, this one has {}", refs.len(), texts.len());
+        }
+        if self.user.is_none() {
+            self.user = Some(open_user_db(&self.data_dir.join(USER_DB_FILE))?);
+        }
+        let user = self.user.as_mut().expect("just opened");
+        let tx = user.transaction()?;
+        tx.execute("DELETE FROM translation_texts WHERE translation_id = ?1", [&info.id])?;
+        tx.execute("DELETE FROM translations WHERE id = ?1", [&info.id])?;
+        tx.execute(
+            "INSERT INTO translations (id, language, name, translator, year, direction, licence, added_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+            params![
+                info.id,
+                info.language,
+                info.name,
+                info.translator,
+                info.year,
+                if info.rtl { "rtl" } else { "ltr" },
+                info.licence
+            ],
+        )?;
+        {
+            let mut st = tx.prepare(
+                "INSERT INTO translation_texts (translation_id, surah, ayah, text, text_folded) \
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+            )?;
+            for ((surah, ayah), text) in refs.iter().zip(texts) {
+                st.execute(params![info.id, surah, ayah, text, fold::fold_latin(text)])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Remove a translation the user added.
+    pub fn delete_translation(&mut self, id: &str) -> Result<()> {
+        if self.is_builtin_translation(id)? {
+            bail!("{id:?} is built in and cannot be removed");
+        }
+        if !self.is_user_translation(id)? {
+            bail!("translation {id:?} is not installed");
+        }
+        let user = self.user.as_mut().expect("checked above");
+        let tx = user.transaction()?;
+        tx.execute("DELETE FROM translation_texts WHERE translation_id = ?1", [id])?;
+        tx.execute("DELETE FROM translations WHERE id = ?1", [id])?;
+        tx.commit()?;
+        // Fall back to the database's default if the primary was removed.
+        if self.translation.as_deref() == Some(id) {
+            self.user_primary = false;
+            self.translation = self
+                .conn
+                .query_row("SELECT id FROM translations ORDER BY is_default DESC, id LIMIT 1", [], |r| r.get(0))
+                .optional()?;
+        }
+        Ok(())
+    }
+
+    /// Attach the primary translation when it lives in `user.db` (the main
+    /// query can only join the built-in ones).
+    fn with_user_translation(&self, mut ayah: Ayah) -> Result<Ayah> {
+        if let (true, Some(user), Some(id)) = (self.user_primary, &self.user, &self.translation) {
+            let mut st = user.prepare_cached(
+                "SELECT text FROM translation_texts WHERE translation_id = ?1 AND surah = ?2 AND ayah = ?3",
+            )?;
+            ayah.translation = st.query_row(params![id, ayah.at.surah, ayah.at.ayah], |r| r.get(0)).optional()?;
+        }
+        Ok(ayah)
+    }
+
+    fn with_user_translations(&self, ayahs: Vec<Ayah>) -> Result<Vec<Ayah>> {
+        if !self.user_primary {
+            return Ok(ayahs);
+        }
+        ayahs.into_iter().map(|a| self.with_user_translation(a)).collect()
     }
 
     /// Id of the translation that [`Ayah::translation`] and translation
@@ -310,18 +490,16 @@ impl Store {
 
     /// Use another installed translation for [`Ayah::translation`] and search.
     pub fn set_translation(&mut self, id: &str) -> Result<()> {
-        let known: Option<String> = self
-            .conn
-            .query_row("SELECT id FROM translations WHERE id = ?1", [id], |r| {
-                r.get(0)
-            })
-            .optional()?;
-        match known {
-            Some(id) => {
-                self.translation = Some(id);
-                Ok(())
-            }
-            None => bail!("translation {id:?} is not installed"),
+        if self.is_builtin_translation(id)? {
+            self.translation = Some(id.to_owned());
+            self.user_primary = false;
+            Ok(())
+        } else if self.is_user_translation(id)? {
+            self.translation = Some(id.to_owned());
+            self.user_primary = true;
+            Ok(())
+        } else {
+            bail!("translation {id:?} is not installed")
         }
     }
 
@@ -330,9 +508,15 @@ impl Store {
         let mut st = self.conn.prepare_cached(
             "SELECT text FROM translation_texts WHERE translation_id = ?1 AND surah = ?2 AND ayah = ?3",
         )?;
-        Ok(st
-            .query_row(params![id, at.surah, at.ayah], |r| r.get(0))
-            .optional()?)
+        let builtin: Option<String> = st.query_row(params![id, at.surah, at.ayah], |r| r.get(0)).optional()?;
+        if builtin.is_some() {
+            return Ok(builtin);
+        }
+        let Some(user) = &self.user else { return Ok(None) };
+        let mut st = user.prepare_cached(
+            "SELECT text FROM translation_texts WHERE translation_id = ?1 AND surah = ?2 AND ayah = ?3",
+        )?;
+        Ok(st.query_row(params![id, at.surah, at.ayah], |r| r.get(0)).optional()?)
     }
 
     /// Where the data came from and under which licences.
@@ -439,7 +623,7 @@ impl Store {
              ORDER BY a.id"
         ))?;
         let rows = st.query_map(params![self.translation, page], ayah_from_row)?;
-        Ok(rows.collect::<rusqlite::Result<_>>()?)
+        self.with_user_translations(rows.collect::<rusqlite::Result<_>>()?)
     }
 
     fn check_page(&self, page: PageNo) -> Result<()> {
@@ -666,9 +850,11 @@ impl QuranStore for Store {
         let mut st = self
             .conn
             .prepare_cached(&format!("{AYAH_SELECT} WHERE a.surah = ?2 AND a.ayah = ?3"))?;
-        st.query_row(params![self.translation, at.surah, at.ayah], ayah_from_row)
+        let ayah = st
+            .query_row(params![self.translation, at.surah, at.ayah], ayah_from_row)
             .optional()?
-            .ok_or_else(|| anyhow!("there is no ayah {at}"))
+            .ok_or_else(|| anyhow!("there is no ayah {at}"))?;
+        self.with_user_translation(ayah)
     }
 
     fn surah_ayahs(&self, surah: u16) -> Result<Vec<Ayah>> {
@@ -681,7 +867,7 @@ impl QuranStore for Store {
         if ayahs.is_empty() {
             bail!("there is no surah {surah}");
         }
-        Ok(ayahs)
+        self.with_user_translations(ayahs)
     }
 
     fn ayah_words(&self, at: AyahRef) -> Result<Vec<WordInfo>> {
@@ -703,5 +889,53 @@ impl QuranStore for Store {
             SearchScope::Translation => search::translation(self, query, limit),
             SearchScope::Arabic => search::arabic(self, query, limit),
         }
+    }
+
+    fn translations(&self) -> Result<Vec<tq_core::Translation>> {
+        let builtin = self.translations()?.len() - self.user_translations()?.len();
+        Ok(Store::translations(self)?
+            .into_iter()
+            .enumerate()
+            .map(|(i, t)| tq_core::Translation {
+                id: t.id,
+                name: t.name,
+                translator: t.translator,
+                language: t.language,
+                year: t.year,
+                rtl: t.rtl,
+                licence: t.licence,
+                builtin: i < builtin,
+            })
+            .collect())
+    }
+
+    fn primary_translation(&self) -> Option<String> {
+        self.translation.clone()
+    }
+
+    fn set_primary_translation(&mut self, id: &str) -> Result<()> {
+        self.set_translation(id)
+    }
+
+    fn translation_text(&self, id: &str, at: AyahRef) -> Result<Option<String>> {
+        Store::translation_text(self, id, at)
+    }
+
+    fn install_translation(&mut self, t: &tq_core::Translation, texts: &[String]) -> Result<()> {
+        let info = TranslationInfo {
+            id: t.id.clone(),
+            language: t.language.clone(),
+            name: t.name.clone(),
+            translator: t.translator.clone(),
+            year: t.year,
+            rtl: t.rtl,
+            licence: t.licence.clone(),
+            is_default: false,
+        };
+        self.add_translation(&info, texts)
+    }
+
+    fn remove_translation(&mut self, id: &str) -> Result<()> {
+        self.delete_translation(id)
     }
 }

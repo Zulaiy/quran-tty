@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use super::chrome::{self, bold, fg, put, put_fit, put_right, put_segs};
-use crate::app::{App, HelpState, Overlay, Palette, Section};
+use crate::app::{App, Catalogue, CatalogueStatus, HelpState, Overlay, Palette, Section};
 use crate::doctor::Mark;
 use crate::keymap::{self, KeyGroup};
 use crate::text::{width, wrap};
@@ -20,7 +20,105 @@ pub fn draw(app: &mut App, buf: &mut Buffer, area: Rect) -> Rect {
         Overlay::Help(h) => help(buf, area, h, app.pages_ltr),
         Overlay::Marks { sel } => marks(app, buf, area, *sel),
         Overlay::Doctor => doctor(app, buf, area),
+        Overlay::Catalogue(c) => catalogue(app, buf, area, c),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Add a translation
+// ---------------------------------------------------------------------------
+
+fn catalogue(app: &App, buf: &mut Buffer, area: Rect, c: &Catalogue) -> Rect {
+    let w = area.width.saturating_sub(4).min(92);
+    let h = area.height.saturating_sub(2).min(26);
+    if w < 30 || h < 7 {
+        let rect = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, area.height.min(1));
+        chrome::clear(buf, rect, Style::new().bg(theme::POP_BG));
+        put_fit(buf, rect.x, rect.y, rect.width, "add a translation: the window is too small", fg(theme::DIM));
+        return rect;
+    }
+    let rect = Rect::new(area.x + (area.width - w) / 2, area.y + ((area.height - h) / 2).min(3), w, h);
+    let inner = popup(buf, rect);
+    let visible = c.visible();
+
+    // Filter line.
+    let x0 = inner.x + 2;
+    let mut x = x0 + put(buf, x0, inner.y, 20, "add a translation ", bold(theme::ACCENT));
+    x += put(buf, x, inner.y, inner.right().saturating_sub(x + 16), &c.filter, fg(theme::BRIGHT));
+    cursor(buf, x, inner.y);
+    let count = match &c.status {
+        CatalogueStatus::Ready => format!("{} of {}", visible.len(), c.items.len()),
+        _ => String::new(),
+    };
+    put_right(buf, Rect::new(inner.x, inner.y, inner.width - 2, 1), &count, fg(theme::DIM));
+    chrome::hrule(buf, Rect::new(inner.x, inner.y + 1, inner.width, 1), theme::BORDER);
+
+    let key = fg(theme::BRIGHT);
+    let dim = fg(theme::DIM);
+    let (rest, foot) = footer(buf, inner, 2);
+    if foot.height > 0 {
+        let fw = inner.width.saturating_sub(4);
+        put_segs(
+            buf,
+            foot.x + 2,
+            foot.y,
+            fw,
+            &[("type", key), (" to filter  ", dim), ("↑↓", key), (" move  ", dim), ("↵", key), (" add  ", dim), ("esc", key), (" close", dim)],
+        );
+        if foot.height >= 2 {
+            put_fit(
+                buf,
+                foot.x + 2,
+                foot.y + 1,
+                fw,
+                "Fetched from quran.com; each translation has its own terms.",
+                dim,
+            );
+        }
+    }
+
+    let list = Rect::new(rest.x, rest.y + 2, rest.width, rest.height.saturating_sub(2));
+    if list.height == 0 {
+        return rect;
+    }
+    let note = |buf: &mut Buffer, text: &str, style: Style| {
+        for (i, l) in wrap(text, list.width.saturating_sub(4) as usize).iter().enumerate().take(list.height as usize) {
+            put_fit(buf, list.x + 2, list.y + i as u16, list.width - 4, l, style);
+        }
+    };
+    match &c.status {
+        CatalogueStatus::Loading => note(buf, "Fetching the list of translations…", dim),
+        CatalogueStatus::Failed(e) => note(buf, &format!("Could not fetch the list: {e}"), fg(theme::ERROR)),
+        CatalogueStatus::Installing(name) => note(buf, &format!("Fetching {name}…"), fg(theme::ACCENT)),
+        CatalogueStatus::Ready if visible.is_empty() => note(buf, "Nothing matches. Try a language, such as \"english\".", dim),
+        CatalogueStatus::Ready => {
+            let rows = list.height as usize;
+            let first = c.sel.saturating_sub(rows.saturating_sub(1));
+            for (n, item) in visible.iter().enumerate().skip(first).take(rows) {
+                let y = list.y + (n - first) as u16;
+                let selected = n == c.sel;
+                if selected {
+                    chrome::fill(buf, Rect::new(list.x, y, list.width, 1), Style::new().bg(theme::POP_SEL));
+                    chrome::fill(buf, Rect::new(list.x, y, 1, 1), Style::new().bg(theme::ACCENT));
+                }
+                let installed = app.translations.iter().any(|t| t.id == item.id());
+                let mut x = list.x + 2;
+                x += put_fit(buf, x, y, 13, &item.language, fg(theme::SOFT)).max(13) + 1;
+                let tag = if installed { "installed" } else { "" };
+                let tag_w = width(tag) as u16;
+                let room = list.right().saturating_sub(x + tag_w + 3);
+                let name_style = if selected { bold(theme::BRIGHT) } else { fg(theme::TEXT) };
+                let used = put_fit(buf, x, y, room, &item.name, name_style);
+                if item.author != item.name && room > used + 3 {
+                    put_fit(buf, x + used + 2, y, room - used - 2, &item.author, dim);
+                }
+                if installed {
+                    put_right(buf, Rect::new(list.x, y, list.width - 2, 1), tag, fg(theme::TEAL));
+                }
+            }
+        }
+    }
+    rect
 }
 
 /// Clear a popup rectangle and draw its border. Returns the inside.

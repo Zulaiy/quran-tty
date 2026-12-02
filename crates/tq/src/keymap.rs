@@ -41,7 +41,7 @@ pub const READ: KeyGroup = KeyGroup {
     keys: &[
         k("v", "page view ⇄ study view"),
         k("w  b", "next / previous word"),
-        soon("T", "compare translations"),
+        k("T", "compare translations"),
         soon("t", "tafsir"),
         soon("r", "ayahs sharing this root"),
         k("m", "mark this ayah"),
@@ -66,7 +66,7 @@ pub const COMMANDS: KeyGroup = KeyGroup {
     title: "COMMANDS",
     keys: &[
         soon(":reciter", "choose a reciter"),
-        soon(":translation", "switch or add one"),
+        k(":translation", "switch or add one"),
         k(":set gfx", "pick a renderer"),
         k(":doctor", "check this terminal"),
         k(":q", "quit"),

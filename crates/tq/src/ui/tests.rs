@@ -437,7 +437,7 @@ fn palette_empty_states_and_commands() {
     let buf = render(&mut app, 160, 45);
     dump("palette-empty", &buf);
     let r = rows(&buf);
-    assert_has(&r, "21 matches");
+    assert_has(&r, "23 matches");
     assert_has(&r, "SURAHS");
     assert_has(&r, "Yūsuf");
     assert_has(&r, "COMMANDS");
@@ -938,4 +938,135 @@ fn demo_app_helper_draws() {
     let mut app = demo_app();
     let r = rows(&render(&mut app, 160, 45));
     assert!(status_row(&r).starts_with(" PAGE  1 Al-Fātiḥah · 1:1 / 7 "));
+}
+
+// -- compare ------------------------------------------------------------------
+
+fn compare_app(gfx: Box<dyn Graphics>) -> App {
+    let mut app = reader_app(gfx);
+    keys(&mut app, "T");
+    app
+}
+
+#[test]
+fn compare_at_all_sizes() {
+    for (w, h) in SIZES {
+        let mut app = compare_app(Box::new(HalfBlocks::new(None)));
+        let buf = render(&mut app, w, h);
+        dump("compare", &buf);
+        let r = rows(&buf);
+        assert_has(&r, "Translations");
+        assert_has(&r, "2 shown · 2 installed");
+        // Both demo translations, with their text for 1:5.
+        assert_has(&r, "Demo A");
+        assert_has(&r, "Thee do we serve and Thee do we beseech");
+        assert_has(&r, "Demo B");
+        assert_has(&r, "Demo B, a second wording for 1:5.");
+        assert_has(&r, "primary");
+        assert!(status_row(&r).starts_with(" STUDY "), "{:?}", status_row(&r));
+        assert!(status_row(&r).contains("1:5 / 7 · compare"));
+        assert!(hint_row(&r).contains("translation"));
+        if w >= 100 {
+            assert_has(&r, "SOURCES");
+            assert_has(&r, "[x] Demo A");
+            assert_has(&r, "PRIMARY");
+            assert_has(&r, "add another…");
+        }
+    }
+}
+
+#[test]
+fn compare_shows_hidden_rows_dimmed_and_follows_the_ayah() {
+    let mut app = compare_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "jx");
+    let buf = render(&mut app, 160, 45);
+    dump("compare-hidden", &buf);
+    let r = rows(&buf);
+    assert_has(&r, "1 shown · 2 installed");
+    assert_has(&r, "hidden · x shows it");
+    assert_has(&r, "[ ] Demo B");
+    assert!(!has(&r, "Demo B, a second wording"));
+    // The other ayah's text after J.
+    keys(&mut app, "xJ");
+    let r = rows(&render(&mut app, 160, 45));
+    assert_has(&r, "Demo B, a second wording for 1:6.");
+    assert!(status_row(&r).contains("1:6 / 7"));
+}
+
+#[test]
+fn compare_requests_the_ayah_image_from_an_overlay_backend() {
+    let (rec, _) = Recorder::new((10, 20));
+    let mut app = compare_app(Box::new(rec));
+    render(&mut app, 160, 45);
+    let reqs = app.image_requests().to_vec();
+    assert_eq!(reqs.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![slots::COMPARE_AYAH]);
+    assert_eq!(
+        (reqs[0].bitmap.width, reqs[0].bitmap.height),
+        (reqs[0].area.width as u32 * 10, reqs[0].area.height as u32 * 20)
+    );
+}
+
+#[test]
+fn catalogue_popup_in_every_state() {
+    use crate::translations::CatalogueItem;
+    let item = |id, name: &str, language: &str| CatalogueItem {
+        resource_id: id,
+        name: name.into(),
+        author: format!("{name} (author)"),
+        language: language.into(),
+    };
+    for (w, h) in SIZES {
+        let mut app = compare_app(Box::new(HalfBlocks::new(None)));
+        keys(&mut app, "a");
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "add a translation");
+        assert_has(&r, "Fetching the list of translations…");
+
+        app.catalogue_loaded(Ok(vec![
+            item(20, "Saheeh International", "english"),
+            item(32, "Abubakar Gumi", "hausa"),
+            item(125, "Mikael Aykyuni", "yoruba"),
+        ]));
+        let buf = render(&mut app, w, h);
+        dump("catalogue", &buf);
+        let r = rows(&buf);
+        assert_has(&r, "3 of 3");
+        assert_has(&r, "Saheeh International");
+        assert_has(&r, "hausa");
+        assert_has(&r, "each translation has its own terms.");
+
+        keys(&mut app, "yor");
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "1 of 3");
+        assert_has(&r, "Mikael Aykyuni");
+        assert!(!has(&r, "Saheeh International"));
+
+        keys(&mut app, "zzz");
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "Nothing matches.");
+    }
+    let mut app = compare_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "a");
+    app.catalogue_loaded(Err(anyhow::anyhow!("the network is unreachable")));
+    let r = rows(&render(&mut app, 160, 45));
+    assert_has(&r, "Could not fetch the list: the network is unreachable");
+}
+
+#[test]
+fn reader_credits_the_translation() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    let r = rows(&render(&mut app, 160, 45));
+    assert_has(&r, "— Demo A");
+}
+
+#[test]
+fn compare_and_catalogue_survive_tiny_windows() {
+    for (w, h) in [(1, 1), (20, 5), (34, 8), (60, 12), (99, 20)] {
+        let mut app = compare_app(Box::new(HalfBlocks::new(None)));
+        render(&mut app, w, h);
+        keys(&mut app, "a");
+        render(&mut app, w, h);
+        app.catalogue_loaded(Ok(Vec::new()));
+        render(&mut app, w, h);
+    }
 }

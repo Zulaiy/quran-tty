@@ -183,6 +183,25 @@ pub struct SearchHit {
     pub span: Option<(usize, usize)>,
 }
 
+/// A translation of the meanings, installed or on offer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Translation {
+    /// Stable identifier, e.g. `en.pickthall`.
+    pub id: String,
+    /// Short name shown in lists, e.g. "Pickthall".
+    pub name: String,
+    pub translator: String,
+    /// Language as a tag or plain name, e.g. `en` or `english`.
+    pub language: String,
+    pub year: Option<u16>,
+    /// Written right to left. A terminal may not shape such text well.
+    pub rtl: bool,
+    /// What is known about the licence.
+    pub licence: String,
+    /// Part of the verified database (as opposed to added by the user).
+    pub builtin: bool,
+}
+
 /// Read access to the Quran text, layout and study data.
 pub trait QuranStore {
     fn mushaf(&self) -> Result<MushafInfo>;
@@ -195,6 +214,40 @@ pub trait QuranStore {
     fn ayah_words(&self, at: AyahRef) -> Result<Vec<WordInfo>>;
     /// Hits in mushaf order.
     fn search(&self, query: &str, scope: SearchScope, limit: usize) -> Result<Vec<SearchHit>>;
+
+    // Translations. The defaults describe a store that has none beyond
+    // whatever `Ayah::translation` carries.
+
+    /// Installed translations, built-in ones first.
+    fn translations(&self) -> Result<Vec<Translation>> {
+        Ok(Vec::new())
+    }
+
+    /// Id of the translation used for [`Ayah::translation`] and for
+    /// translation search.
+    fn primary_translation(&self) -> Option<String> {
+        None
+    }
+
+    fn set_primary_translation(&mut self, id: &str) -> Result<()> {
+        anyhow::bail!("translation {id:?} is not installed")
+    }
+
+    /// One ayah in one installed translation.
+    fn translation_text(&self, _id: &str, _at: AyahRef) -> Result<Option<String>> {
+        Ok(None)
+    }
+
+    /// Add a translation. `texts` holds every ayah in mushaf order
+    /// (1:1, 1:2, … 114:6), as plain text.
+    fn install_translation(&mut self, _translation: &Translation, _texts: &[String]) -> Result<()> {
+        anyhow::bail!("this data source cannot store translations")
+    }
+
+    /// Remove a translation the user added. Built-in ones cannot be removed.
+    fn remove_translation(&mut self, id: &str) -> Result<()> {
+        anyhow::bail!("translation {id:?} cannot be removed")
+    }
 }
 
 // ---------------------------------------------------------------------------

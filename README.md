@@ -64,6 +64,7 @@ tq --demo          built-in demo data, no downloads needed
 | `/` | search the translation or the Arabic (Tab switches) |
 | `v` | page view / study view |
 | `w` `b` | next / previous word in study view |
+| `T` | compare translations; there, `a` adds one, `P` makes one primary, `x` hides one |
 | `m` `'` | mark an ayah / jump to a mark |
 | `y` | copy the reference |
 | `c` | cream / night page |
@@ -94,7 +95,10 @@ the original sources to your machine:
   Fahd Glorious Quran Printing Complex. Used unmodified; do not redistribute.
 - Words, glosses and transliteration: the quran.com API.
 - Arabic text check: Tanzil (CC BY 3.0).
-- Translation: Pickthall, 1930.
+- Translation: Pickthall, 1930. Further translations are fetched from the
+  quran.com API when you add one (`T`, then `a`), into `data/user.db` on your
+  machine. Their licences vary; check a translation's own terms before
+  sharing it.
 - Fallback font: Amiri Quran (SIL OFL 1.1). This one is in the repository
   (`crates/tq/assets/`) and inside the binary.
 

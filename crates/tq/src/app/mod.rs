@@ -3,7 +3,7 @@
 //! do need the outside world (clipboard, saving, switching the graphics
 //! backend, quitting) are queued as [`Effect`]s for `main` to carry out.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Write};
 use std::rc::Rc;
 
@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail};
 use ratatui::crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use tq_core::{
     Ayah, AyahRef, Bitmap, MushafInfo, Page, PageMeta, PageNo, PageRenderer, QuranStore, Result,
-    SearchScope, Surah, WordInfo, WordKind,
+    SearchScope, Surah, Translation, WordInfo, WordKind,
 };
 
 use crate::cache::RenderCache;
@@ -21,12 +21,15 @@ use crate::history::History;
 use crate::jump::{Command, Target};
 use crate::persist::Saved;
 use crate::theme::PageTheme;
+use crate::translations::CatalogueItem;
 
 pub(crate) mod palette;
+mod compare;
 mod search;
 #[cfg(test)]
 pub(crate) mod tests;
 
+pub use compare::{Catalogue, CatalogueStatus};
 pub use palette::{Action, Palette, PaletteRow, Section};
 pub use search::SearchState;
 
@@ -47,6 +50,8 @@ pub enum Mode {
     Study,
     /// Search results (chip: SEARCH).
     Search,
+    /// One ayah in every shown translation (chip: STUDY).
+    Compare,
 }
 
 /// A popup drawn over the screen. It takes all keys while open.
@@ -57,6 +62,8 @@ pub enum Overlay {
     Help(HelpState),
     Marks { sel: usize },
     Doctor,
+    /// Translations on offer, to add one.
+    Catalogue(Catalogue),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -87,6 +94,12 @@ pub enum Effect {
     Save,
     /// Switch graphics backend (`:set gfx …`).
     SetGfx(GfxKind),
+    /// Fetch the list of translations on offer; answer with
+    /// [`App::catalogue_loaded`].
+    FetchCatalogue,
+    /// Fetch one translation's text; answer with
+    /// [`App::translation_fetched`].
+    FetchTranslation(CatalogueItem),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,6 +158,19 @@ pub struct App {
     /// What `:doctor` shows; `main` fills it in.
     pub doctor: Vec<Check>,
 
+    /// Installed translations, built-in ones first.
+    pub translations: Vec<Translation>,
+    /// Id of the translation shown beside the page.
+    pub primary: Option<String>,
+    /// Installed translations left out of the compare view.
+    pub hidden: BTreeSet<String>,
+    /// Cursor in the compare view's list of translations.
+    pub compare_sel: usize,
+    /// Where `esc` returns to from the compare view.
+    pub(crate) compare_from: Mode,
+    /// A user translation `d` was pressed on once; a second `d` removes it.
+    pub(crate) removing: Option<String>,
+
     // Data caches (the store may hit a database on every call).
     pages: HashMap<PageNo, Rc<Page>>,
     ayahs: HashMap<AyahRef, Rc<Ayah>>,
@@ -193,6 +219,12 @@ impl App {
             quit: false,
             effects: Vec::new(),
             doctor: Vec::new(),
+            translations: Vec::new(),
+            primary: None,
+            hidden: opts.saved.hidden.iter().cloned().collect(),
+            compare_sel: 0,
+            compare_from: Mode::Reader,
+            removing: None,
             pages: HashMap::new(),
             ayahs: HashMap::new(),
             words: HashMap::new(),
@@ -203,6 +235,11 @@ impl App {
             layer: ImageLayer::new(),
             surahs,
         };
+        // The saved primary translation, if it is still installed.
+        if let Some(id) = &opts.saved.translation {
+            let _ = app.store.set_primary_translation(id);
+        }
+        app.refresh_translations();
         app.set_pos(cur)?;
         if let Some(text) = opts.notice {
             app.message = Some(Message { text, error: false });
@@ -259,6 +296,8 @@ impl App {
             theme: Some(self.theme),
             scale: Some(self.scale),
             pages_ltr: Some(self.pages_ltr),
+            translation: self.primary.clone(),
+            hidden: self.hidden.iter().cloned().collect(),
             marks: self.marks.clone(),
         }
     }
@@ -269,7 +308,9 @@ impl App {
             (Overlay::Palette(_), _) => "tq — jump".to_string(),
             (Overlay::Help(_), _) => "tq — help".to_string(),
             (Overlay::Doctor, _) => "tq doctor".to_string(),
+            (Overlay::Catalogue(_), _) => "tq — add a translation".to_string(),
             (_, Mode::Search) => "tq — search".to_string(),
+            (_, Mode::Compare) => format!("tq — {} {} · compare", self.surah_name(self.cur.surah), self.cur),
             (_, Mode::Study) => format!("tq — {} · study", self.surah_name(self.cur.surah)),
             (_, Mode::Reader) => {
                 format!("tq — {} · page {}", self.surah_name(self.cur.surah), self.page)
@@ -659,6 +700,12 @@ impl App {
         match cmd {
             Command::Quit => self.quit = true,
             Command::Doctor => self.overlay = Overlay::Doctor,
+            Command::Translation { add } => {
+                self.open_compare();
+                if *add {
+                    self.open_catalogue();
+                }
+            }
             Command::Help => self.overlay = Overlay::Help(HelpState::default()),
             Command::SetGfx(kind) => self.effects.push(Effect::SetGfx(*kind)),
             Command::SetTheme(t) => {
@@ -742,6 +789,7 @@ impl App {
         match overlay {
             Overlay::None => match self.mode {
                 Mode::Search => self.search_key(key),
+                Mode::Compare => self.compare_key(key),
                 Mode::Reader | Mode::Study => self.normal_key(key),
             },
             Overlay::Palette(mut p) => {
@@ -757,6 +805,11 @@ impl App {
             Overlay::Marks { sel } => self.marks_key(sel, key),
             // Any key closes the doctor.
             Overlay::Doctor => {}
+            Overlay::Catalogue(mut c) => {
+                if self.catalogue_key(&mut c, key) {
+                    self.overlay = Overlay::Catalogue(c);
+                }
+            }
         }
     }
 
@@ -829,7 +882,7 @@ impl App {
                 Ok(())
             }
             (KeyCode::Char('v'), _) => {
-                self.mode = if self.mode == Mode::Study { Mode::Reader } else { Mode::Study };
+                self.mode = if self.mode == Mode::Reader { Mode::Study } else { Mode::Reader };
                 Ok(())
             }
             (KeyCode::Char('w'), _) if self.mode == Mode::Study => self.step_word(n),
@@ -888,7 +941,7 @@ impl App {
                 Ok(())
             }
             (KeyCode::Char('T'), _) => {
-                self.unavailable("comparing translations is");
+                self.open_compare();
                 Ok(())
             }
             _ => Ok(()),

@@ -1148,6 +1148,7 @@ dependencies = [
  "anyhow",
  "libc",
  "ratatui",
+ "serde_json",
  "sha2",
  "tq-core",
  "tq-data",

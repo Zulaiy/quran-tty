@@ -1093,3 +1093,100 @@ fn data_dir_honours_the_environment_variable() {
         }
     }
 }
+
+// -- translations added by the user (user.db) --------------------------------
+
+/// A private copy of the database, so the test can write `user.db` beside it
+/// without touching the real data directory.
+fn scratch_store(name: &str) -> Option<(Store, PathBuf)> {
+    let src = db_path();
+    if !src.is_file() {
+        eprintln!("SKIPPED: {} not found", src.display());
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("tq-data-test-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(&src, dir.join(DB_FILE)).unwrap();
+    Some((Store::open(dir.join(DB_FILE)).unwrap(), dir))
+}
+
+fn sample_translation(id: &str) -> tq_core::Translation {
+    tq_core::Translation {
+        id: id.into(),
+        name: "Sample".into(),
+        translator: "Nobody".into(),
+        language: "english".into(),
+        year: None,
+        rtl: false,
+        licence: "test data".into(),
+        builtin: false,
+    }
+}
+
+/// One distinct line per ayah, in mushaf order.
+fn sample_texts() -> Vec<String> {
+    (1..=AYAHS).map(|n| format!("Sample line {n} Zebrafish")).collect()
+}
+
+#[test]
+fn a_user_translation_can_be_added_used_and_removed() {
+    let Some((mut store, dir)) = scratch_store("add") else { return };
+    let before = QuranStore::translations(&store).unwrap();
+    assert!(before.iter().all(|t| t.builtin));
+    let default = store.primary_translation().unwrap();
+
+    store.install_translation(&sample_translation("x.sample"), &sample_texts()).unwrap();
+    assert!(dir.join(crate::USER_DB_FILE).is_file());
+    let after = QuranStore::translations(&store).unwrap();
+    assert_eq!(after.len(), before.len() + 1);
+    let added = after.last().unwrap();
+    assert_eq!((added.id.as_str(), added.builtin), ("x.sample", false));
+
+    // Readable by id without being primary; the primary is unchanged.
+    let kursi = AyahRef::new(2, 255);
+    assert_eq!(QuranStore::translation_text(&store, "x.sample", kursi).unwrap().unwrap(), "Sample line 262 Zebrafish");
+    assert_ne!(store.ayah(kursi).unwrap().translation.unwrap(), "Sample line 262 Zebrafish");
+
+    // As primary it feeds Ayah::translation everywhere and the search.
+    store.set_primary_translation("x.sample").unwrap();
+    assert_eq!(store.ayah(kursi).unwrap().translation.unwrap(), "Sample line 262 Zebrafish");
+    assert_eq!(store.surah_ayahs(1).unwrap()[6].translation.as_deref(), Some("Sample line 7 Zebrafish"));
+    assert!(store.page_ayahs(604).unwrap().iter().all(|a| a.translation.as_deref().unwrap().starts_with("Sample line")));
+    let hits = store.search("zebrafish", SearchScope::Translation, 5).unwrap();
+    assert_eq!(hits.len(), 5);
+    assert_eq!(hits[0].at, AyahRef::new(1, 1));
+    assert_eq!(store.search("line 6236 zebrafish", SearchScope::Translation, 5).unwrap()[0].at, AyahRef::new(114, 6));
+
+    // It survives closing and reopening.
+    drop(store);
+    let mut store = Store::open(dir.join(DB_FILE)).unwrap();
+    assert_eq!(QuranStore::translations(&store).unwrap().len(), before.len() + 1);
+    store.set_primary_translation("x.sample").unwrap();
+
+    // Removing it falls back to the built-in default.
+    store.remove_translation("x.sample").unwrap();
+    assert_eq!(store.primary_translation().unwrap(), default);
+    assert_eq!(QuranStore::translations(&store).unwrap(), before);
+    assert!(QuranStore::translation_text(&store, "x.sample", kursi).unwrap().is_none());
+    assert_ne!(store.ayah(kursi).unwrap().translation.unwrap(), "Sample line 262 Zebrafish");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn bad_translations_are_refused_and_built_ins_are_protected() {
+    let Some((mut store, dir)) = scratch_store("refuse") else { return };
+    let default = store.primary_translation().unwrap();
+    let mut short = sample_texts();
+    short.pop();
+    let err = store.install_translation(&sample_translation("x.short"), &short).unwrap_err().to_string();
+    assert!(err.contains("6236") && err.contains("6235"), "{err}");
+    assert!(store.install_translation(&sample_translation(&default), &sample_texts()).is_err());
+    assert!(store.install_translation(&sample_translation("  "), &sample_texts()).is_err());
+    assert!(store.remove_translation(&default).is_err());
+    assert!(store.remove_translation("x.nothing").is_err());
+    assert!(store.set_primary_translation("x.nothing").is_err());
+    // Nothing was written for any of that.
+    assert!(QuranStore::translations(&store).unwrap().iter().all(|t| t.builtin));
+    let _ = std::fs::remove_dir_all(&dir);
+}
