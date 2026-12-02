@@ -69,12 +69,25 @@ impl Available {
     }
 }
 
-/// Find `name` on `PATH`, with the usual Windows extensions tried too.
+/// The file names `name` may have in a directory, in the order to try.
+///
+/// On Windows the names with an extension come first: tools such as npm are
+/// `.cmd` wrappers that sit beside a shell script of the bare name, which
+/// Windows cannot start.
+fn program_file_names(name: &str, windows: bool) -> Vec<String> {
+    let with_extensions = [format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat")];
+    if windows {
+        with_extensions.into_iter().chain([name.to_string()]).collect()
+    } else {
+        vec![name.to_string()]
+    }
+}
+
+/// Find `name` on `PATH`.
 pub fn find_program(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {
-        // On Windows, tools such as npm are `.cmd` wrappers.
-        for file in [name.to_string(), format!("{name}.exe"), format!("{name}.cmd"), format!("{name}.bat")] {
+        for file in program_file_names(name, cfg!(windows)) {
             let candidate = dir.join(file);
             if candidate.is_file() {
                 return Some(candidate);
@@ -131,4 +144,21 @@ fn open_builtin() -> Result<Box<dyn Player>> {
 #[cfg(not(any(windows, target_os = "macos")))]
 fn open_builtin() -> Result<Box<dyn Player>> {
     anyhow::bail!("built-in audio is not part of this build")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_tries_the_names_it_can_start_first() {
+        assert_eq!(program_file_names("npm", true), ["npm.exe", "npm.cmd", "npm.bat", "npm"]);
+        assert_eq!(program_file_names("npm", false), ["npm"]);
+    }
+
+    #[test]
+    fn windows_tries_the_names_it_can_start_first() {
+        assert_eq!(program_file_names("npm", true), ["npm.exe", "npm.cmd", "npm.bat", "npm"]);
+        assert_eq!(program_file_names("npm", false), ["npm"]);
+    }
 }

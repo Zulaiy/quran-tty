@@ -82,14 +82,16 @@ impl Mic {
             return custom;
         }
         #[cfg(any(windows, target_os = "macos"))]
-        {
-            match builtin::Device::open() {
-                Ok(device) => return Ok(Mic::Builtin(device)),
-                Err(e) => return program_mic().ok_or(e),
-            }
-        }
+        let mic = match builtin::Device::open() {
+            Ok(device) => Ok(Mic::Builtin(device)),
+            // No input device: a recorder program, if there is one.
+            Err(e) => program_mic().ok_or(e),
+        };
         #[cfg(not(any(windows, target_os = "macos")))]
-        program_mic().ok_or_else(|| anyhow::anyhow!("no way to record: install parec (pulseaudio-utils), arecord (alsa-utils) or ffmpeg"))
+        let mic = program_mic().ok_or_else(|| {
+            anyhow::anyhow!("no way to record: install parec (pulseaudio-utils), arecord (alsa-utils) or ffmpeg")
+        });
+        mic
     }
 
     /// What [`Mic::open`] would use, in words, without opening anything.
@@ -241,13 +243,13 @@ mod builtin {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Read;
 
     /// A capture program's output arrives, unchanged, at the other end of
     /// the pipe, and stopping the capture ends it.
     #[cfg(unix)]
     #[test]
     fn a_command_writes_into_the_pipe_and_stops_when_dropped() {
+        use std::io::Read;
         // `cat` stands in for the reader of the pipe: whatever arrives on
         // its stdin comes out of its stdout, where the test can see it.
         let mut reader = Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
