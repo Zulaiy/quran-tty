@@ -1,0 +1,21 @@
+# Temporary: finds out whether the actions CI uses are allowed to run here.
+# Removed again in the next commit.
+name: probe-actions
+on:
+  push:
+    branches: [ci]
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+      - run: cargo --version

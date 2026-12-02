@@ -1,0 +1,13 @@
+# Temporary: finds out why the first CI run could not start. Removed again
+# in the next commit.
+name: probe-plain
+on:
+  push:
+    branches: [ci]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - run: echo ok
