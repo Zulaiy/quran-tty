@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/tq-core",
-    "crates/tq-kitty",
-    "crates/tq-data",
-    "crates/tq-render",
-    "crates/tq-audio",
-    "crates/tq",
+    "crates/quran-tty-core",
+    "crates/quran-tty-kitty",
+    "crates/quran-tty-data",
+    "crates/quran-tty-render",
+    "crates/quran-tty-audio",
+    "crates/quran-tty",
 ]
 
 [workspace.package]
@@ -16,11 +16,11 @@ license = "MIT"
 
 [workspace.dependencies]
 anyhow = "1"
-tq-core = { path = "crates/tq-core" }
-tq-kitty = { path = "crates/tq-kitty" }
-tq-data = { path = "crates/tq-data" }
-tq-render = { path = "crates/tq-render" }
-tq-audio = { path = "crates/tq-audio" }
+quran-tty-core = { path = "crates/quran-tty-core" }
+quran-tty-kitty = { path = "crates/quran-tty-kitty" }
+quran-tty-data = { path = "crates/quran-tty-data" }
+quran-tty-render = { path = "crates/quran-tty-render" }
+quran-tty-audio = { path = "crates/quran-tty-audio" }
 
 # Rendering is unusably slow unoptimised, so dependencies are always optimised.
 [profile.dev]

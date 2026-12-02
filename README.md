@@ -1,6 +1,6 @@
-# tq
+# quran-tty
 
-A Quran reader for the terminal. The Arabic is not left to the terminal: tq
+A Quran reader for the terminal. The Arabic is not left to the terminal: quran-tty
 sets each mushaf page line for line with the Madinah mushaf's own page fonts,
 turns it into a picture, and shows it with the
 [kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
@@ -17,13 +17,13 @@ WezTerm, Ghostty or Konsole. On Windows use WezTerm, natively or with WSL.
 
 ```sh
 # 1. Fetch the mushaf page fonts (once; about 10 seconds, 93 MB)
-cargo run --release -p tq -- setup
+cargo run --release -p quran-tty -- setup
 
 # 2. Read
-cargo run --release -p tq
+cargo run --release -p quran-tty
 ```
 
-`tq setup` needs `data/tq.db`. If your copy of the project came without it,
+`quran-tty setup` needs `data/quran-tty.db`. If your copy of the project came without it,
 build it first (Python 3, about 2.5 minutes):
 
 ```sh
@@ -31,28 +31,28 @@ python3 -I scripts/fetch_extras.py
 python3 -I scripts/build_db.py all
 ```
 
-tq works before `setup` too: it draws with the built-in Amiri Quran font and
+quran-tty works before `setup` too: it draws with the built-in Amiri Quran font and
 says so. The page fonts are what make each page match the printed mushaf.
 
-`cargo run --release -p tq -- doctor` reports what tq found: the terminal,
+`cargo run --release -p quran-tty -- doctor` reports what quran-tty found: the terminal,
 what it answered when asked about kitty graphics, the cell size, which
 renderer was chosen and why, and whether the data and fonts are in place.
 
-At startup tq asks the terminal itself whether it supports kitty graphics and
+At startup quran-tty asks the terminal itself whether it supports kitty graphics and
 how big a cell is, so this normally needs no flags. Two overrides exist:
 
 - `--gfx kitty|blocks|text` picks the renderer yourself.
-- `TQ_CELL_PX=10x22` sets the size of one cell in pixels. Use it if the page
-  looks soft or the wrong size. Native Windows needs this for now, because tq
+- `QURAN_TTY_CELL_PX=10x22` sets the size of one cell in pixels. Use it if the page
+  looks soft or the wrong size. Native Windows needs this for now, because quran-tty
   cannot yet read the terminal's answers there (WSL can).
 
 ## Using it
 
 ```
-tq                 resume where you left off
-tq 2:255           open at an ayah
-tq --page 42       open at a page
-tq --demo          built-in demo data, no downloads needed
+quran-tty                 resume where you left off
+quran-tty 2:255           open at an ayah
+quran-tty --page 42       open at a page
+quran-tty --demo          built-in demo data, no downloads needed
 ```
 
 | Key | Does |
@@ -68,7 +68,7 @@ tq --demo          built-in demo data, no downloads needed
 | `space` | play / pause the recitation from the selected ayah |
 | `R` | repeat the ayah |
 | `:reciter` | choose a reciter |
-| `r` | recite yourself: tq finds where you are and follows (see below) |
+| `r` | recite yourself: quran-tty finds where you are and follows (see below) |
 | `:recite test` | test your memory from the selected ayah |
 | `m` `'` | mark an ayah / jump to a mark |
 | `y` | copy the reference |
@@ -85,8 +85,8 @@ on the page and in the study view. Moving to another ayah takes the
 recitation with you.
 
 Sound comes from the system's audio device on Windows and macOS. On Linux
-(including WSL) tq uses `mpv` or `ffplay`, so install one of them:
-`sudo apt install mpv`. `tq doctor` says what it found. `TQ_AUDIO_PLAYER`
+(including WSL) quran-tty uses `mpv` or `ffplay`, so install one of them:
+`sudo apt install mpv`. `quran-tty doctor` says what it found. `QURAN_TTY_AUDIO_PLAYER`
 forces a choice: `builtin`, `mpv` or `ffplay`.
 
 Recordings and word timings come from quran.com when first needed and are
@@ -94,7 +94,7 @@ kept under `data/audio/`, so a surah heard once plays offline.
 
 ## Reciting
 
-Press `r` and recite. tq works out where in the Quran you are, opens that
+Press `r` and recite. quran-tty works out where in the Quran you are, opens that
 page and follows you word by word. If you skip a passage or say a word
 wrongly, the words are marked red on the page and listed beside it; press
 `r` again to stop and get the count. `:recite test` is the same with the
@@ -105,18 +105,18 @@ on your machine. Your voice is not sent anywhere. It needs Node.js 20.12 or
 newer and a one-time install:
 
 ```sh
-tq setup recite     # about 110 MB under data/recite/: packages and a 25 MB model
+quran-tty setup recite     # about 110 MB under data/recite/: packages and a 25 MB model
 ```
 
 The microphone is the system's input device on Windows and macOS. On Linux
-(including WSL) tq records with `parec`, `arecord` or `ffmpeg`, whichever it
-finds. `tq doctor` shows a `recite` line saying what is ready.
-`TQ_MIC_COMMAND` replaces the recorder with any command that writes mono
-16-bit PCM to its output (`TQ_MIC_RATE` gives its sample rate, 16000 unless
+(including WSL) quran-tty records with `parec`, `arecord` or `ffmpeg`, whichever it
+finds. `quran-tty doctor` shows a `recite` line saying what is ready.
+`QURAN_TTY_MIC_COMMAND` replaces the recorder with any command that writes mono
+16-bit PCM to its output (`QURAN_TTY_MIC_RATE` gives its sample rate, 16000 unless
 set); that is also how to feed a recording in for a trial:
 
 ```sh
-TQ_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16000 -f s16le -" tq
+QURAN_TTY_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16000 -f s16le -" quran-tty
 ```
 
 Playing a recitation and listening to yours take turns: starting one stops
@@ -126,12 +126,12 @@ the other.
 
 | Crate | Job |
 |---|---|
-| `tq-core` | Shared types and the two traits the others meet at |
-| `tq-kitty` | The kitty graphics protocol: encode, chunk, place, delete, parse replies |
-| `tq-data` | Reads `data/tq.db`: text, page layout, translation, search |
-| `tq-render` | Draws a page or an ayah to pixels |
-| `tq-audio` | Plays a sound file (system audio, or mpv / ffplay) and records the microphone |
-| `tq` | The app |
+| `quran-tty-core` | Shared types and the two traits the others meet at |
+| `quran-tty-kitty` | The kitty graphics protocol: encode, chunk, place, delete, parse replies |
+| `quran-tty-data` | Reads `data/quran-tty.db`: text, page layout, translation, search |
+| `quran-tty-render` | Draws a page or an ayah to pixels |
+| `quran-tty-audio` | Plays a sound file (system audio, or mpv / ffplay) and records the microphone |
+| `quran-tty` | The app |
 
 `docs/ARCHITECTURE.md` describes how they fit; `docs/DATA.md` describes the
 database and how the data was verified.
@@ -151,11 +151,11 @@ the original sources to your machine:
   machine. Their licences vary; check a translation's own terms before
   sharing it.
 - Recitation recognition: Tilawa (`@tilawa/core`, MIT) and its model
-  (weights CC BY 4.0), installed by `tq setup recite` from npm and
-  tilawa.dev; `crates/tq/assets/recite/helper.mjs` is the small script tq
+  (weights CC BY 4.0), installed by `quran-tty setup recite` from npm and
+  tilawa.dev; `crates/quran-tty/assets/recite/helper.mjs` is the small script quran-tty
   runs it through.
 - Fallback font: Amiri Quran (SIL OFL 1.1). This one is in the repository
-  (`crates/tq/assets/`) and inside the binary.
+  (`crates/quran-tty/assets/`) and inside the binary.
 
 `data/SOURCES.md` (written by the build) lists every source. Several of these
 carry no clear licence for redistribution; sort that out before publishing a
@@ -165,11 +165,11 @@ build that bundles them.
 
 ```sh
 cargo test --workspace
-cargo run -p tq-render --example page -- crates/tq-render/tests/fixtures/page003.json out/p3.png
-python3 scripts/kitty_shot.py target/release/tq 160x48 '<shot>q' out/shot.png 18:10
+cargo run -p quran-tty-render --example page -- crates/quran-tty-render/tests/fixtures/page003.json out/p3.png
+python3 scripts/kitty_shot.py target/release/quran-tty 160x48 '<shot>q' out/shot.png 18:10
 ```
 
-The last command runs tq in a pretend kitty terminal, decodes the images it
+The last command runs quran-tty in a pretend kitty terminal, decodes the images it
 sends, and writes what the screen would show. It needs `pyte` and `Pillow`.
 `SHOT_TERMINAL=plain|wsl|silent` makes the pretend terminal behave like other
-kinds, to check how tq detects them.
+kinds, to check how quran-tty detects them.

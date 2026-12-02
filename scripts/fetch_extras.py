@@ -59,7 +59,7 @@ def main():
             print(f"ok       {rel}")
             continue
         try:
-            request = urllib.request.Request(url, headers={"User-Agent": "tq-fetch/0.1"})
+            request = urllib.request.Request(url, headers={"User-Agent": "quran-tty-fetch/0.1"})
             with urllib.request.urlopen(request, timeout=60) as response:
                 blob = response.read()
             if member is not None:

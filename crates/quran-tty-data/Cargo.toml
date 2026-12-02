@@ -1,0 +1,13 @@
+[package]
+name = "quran-tty-data"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Quran text, mushaf layout and study data for quran-tty"
+
+[dependencies]
+anyhow.workspace = true
+quran-tty-core.workspace = true
+# SQLite compiled from source ("bundled"), so nothing has to be installed on
+# the machine and the crate builds the same on Linux, macOS and Windows.
+rusqlite = { version = "0.43", features = ["bundled"] }

@@ -1,8 +1,8 @@
-# tq data: sources, build, schema, verification
+# quran-tty data: sources, build, schema, verification
 
-Everything tq reads lives in one SQLite file, `data/tq.db`, built by
-`scripts/build_db.py` from downloaded sources. `crates/tq-data` reads it and
-implements `tq_core::QuranStore`. Nothing under `data/` is committed to git.
+Everything quran-tty reads lives in one SQLite file, `data/quran-tty.db`, built by
+`scripts/build_db.py` from downloaded sources. `crates/quran-tty-data` reads it and
+implements `quran_tty_core::QuranStore`. Nothing under `data/` is committed to git.
 
 The database describes one mushaf: the Madinah 1405H print ("QPC V1"), 604
 pages of 15 lines, 83 668 word slots.
@@ -13,7 +13,7 @@ pages of 15 lines, 83 668 word slots.
 python3 -I scripts/build_db.py all      # fetch + fonts + build + verify
 python3 -I scripts/build_db.py fetch    # quran.com API, Tanzil, reference PDF  (about 90 s)
 python3 -I scripts/build_db.py fonts    # 604 page fonts + open fonts           (about 50 s)
-python3 -I scripts/build_db.py build    # data/tq.db, no network                (about 2.5 s)
+python3 -I scripts/build_db.py build    # data/quran-tty.db, no network                (about 2.5 s)
 python3 -I scripts/build_db.py verify   # checks, exit status 1 on failure      (about 3.5 s)
 ```
 
@@ -28,14 +28,14 @@ again unless the URL it was fetched with changes. Downloaded content is only
 parsed (JSON, SQLite, text, sfnt tables), never executed.
 
 `build` refuses to write a database when a structural check fails, and writes
-to `tq.db.tmp` first, so a half-built file never replaces a good one.
+to `quran-tty.db.tmp` first, so a half-built file never replaces a good one.
 
 ## Sources
 
 `data/SOURCES.md` (generated) and the `sources` table list every source with
 URL, fetch time, hash and licence. In short:
 
-| What | From | In tq.db | Licence status |
+| What | From | In quran-tty.db | Licence status |
 |---|---|---|---|
 | Page layout (lines, word ranges) | QUL `qpc-v1-15-lines.db` | yes | published by QUL for Quran apps; no formal licence text |
 | Words, ayah text, juz/hizb, surah names, gloss, transliteration | quran.com API v4 | yes | no licence stated; Arabic text equals Tanzil (CC BY 3.0, verbatim); word-by-word data appears to derive from corpus.quran.com (GPL). **Unclear** |
@@ -214,7 +214,7 @@ spelling `Word::text` carries; the default is `Uthmani`.
 
 `ayahs.fold_uthmani`, `ayahs.fold_imlaei` and `translation_texts.text_folded`
 are written by the build script; the crate folds the query the same way
-(`crates/tq-data/src/fold.rs`) and a test checks that both implementations
+(`crates/quran-tty-data/src/fold.rs`) and a test checks that both implementations
 give the same string for every ayah. Folding Arabic:
 
 * removes U+0640 tatweel, U+064B..U+065F (harakat, maddah, hamza above/below),

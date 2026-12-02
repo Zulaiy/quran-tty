@@ -1,0 +1,33 @@
+[package]
+name = "quran-tty"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A Quran reader for the terminal"
+
+[lib]
+name = "quran_tty"
+path = "src/lib.rs"
+
+[[bin]]
+name = "quran-tty"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+quran-tty-core.workspace = true
+quran-tty-data.workspace = true
+quran-tty-render.workspace = true
+quran-tty-kitty.workspace = true
+quran-tty-audio.workspace = true
+# Terminal UI. crossterm is used through `ratatui::crossterm` so the two
+# always agree on a version. Both are pure Rust and build on Windows.
+ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
+unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+sha2 = "0.10"
+serde_json = "1"
+
+# Reading the terminal's replies to the startup probe (poll + read on stdin).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

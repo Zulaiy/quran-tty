@@ -1,0 +1,21 @@
+[package]
+name = "quran-tty-render"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Renders mushaf pages and ayahs to pixels for quran-tty"
+
+[dependencies]
+anyhow.workspace = true
+quran-tty-core.workspace = true
+# Font parsing (outlines, metrics, cmap). Re-exported by rustybuzz as well,
+# but named here so the version is explicit.
+ttf-parser = "0.25"
+# Shaping for the Unicode fallback font (a pure-Rust HarfBuzz port).
+rustybuzz = "0.20"
+# Anti-aliased path filling, without its PNG codec.
+tiny-skia = { version = "0.12", default-features = false, features = ["std", "simd"] }
+
+[dev-dependencies]
+serde_json = "1"
+png = "0.18"

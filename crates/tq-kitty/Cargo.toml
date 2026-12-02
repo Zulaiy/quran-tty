@@ -1,9 +1,0 @@
-[package]
-name = "tq-kitty"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-description = "Encoder for the kitty terminal graphics protocol"
-
-[dependencies]
-miniz_oxide = "0.8"

@@ -1,0 +1,10 @@
+{
+  "name": "quran-tty-recite-helper",
+  "private": true,
+  "type": "module",
+  "description": "Runs Tilawa for quran-tty: follows a reciter and flags mistakes, on this machine.",
+  "dependencies": {
+    "@tilawa/core": "2.0.1",
+    "onnxruntime-node": "1.31.1"
+  }
+}

@@ -1,0 +1,14 @@
+[package]
+name = "quran-tty-audio"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Audio playback for quran-tty: the system's audio device, or mpv / ffplay"
+
+[dependencies]
+anyhow.workspace = true
+
+# In-process playback where it needs nothing installed. On Linux the audio
+# libraries need system headers to build, so quran-tty uses mpv or ffplay there.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+rodio = { version = "0.21", default-features = false, features = ["playback", "symphonia-mp3"] }

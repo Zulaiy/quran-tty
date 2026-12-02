@@ -1,7 +1,7 @@
-# tq — architecture and working agreement
+# quran-tty — architecture and working agreement
 
-tq is a Quran reader for the terminal. Arabic is never left to the terminal:
-tq shapes it with a mushaf font, rasterises it, and sends the picture with the
+quran-tty is a Quran reader for the terminal. Arabic is never left to the terminal:
+quran-tty shapes it with a mushaf font, rasterises it, and sends the picture with the
 kitty graphics protocol. Menus, panels and status bars are ordinary terminal
 text.
 
@@ -9,18 +9,18 @@ text.
 
 | Crate | Owner | Depends on | Job |
 |---|---|---|---|
-| `tq-core` | frozen | anyhow | Shared types and the `QuranStore` / `PageRenderer` traits. The contract. |
-| `tq-kitty` | kitty agent | (std only, small deps ok) | Kitty graphics protocol: encode, chunk, place, delete, query, detect. |
-| `tq-data` | data agent | tq-core | Builds and reads `data/tq.db`; implements `QuranStore`. |
-| `tq-render` | render agent | tq-core | Rasterises pages and ayahs; implements `PageRenderer`. |
-| `tq` | app agent | tq-core (others wired at integration) | The terminal app. |
+| `quran-tty-core` | frozen | anyhow | Shared types and the `QuranStore` / `PageRenderer` traits. The contract. |
+| `quran-tty-kitty` | kitty agent | (std only, small deps ok) | Kitty graphics protocol: encode, chunk, place, delete, query, detect. |
+| `quran-tty-data` | data agent | quran-tty-core | Builds and reads `data/quran-tty.db`; implements `QuranStore`. |
+| `quran-tty-render` | render agent | quran-tty-core | Rasterises pages and ayahs; implements `PageRenderer`. |
+| `quran-tty` | app agent | quran-tty-core (others wired at integration) | The terminal app. |
 
 ## Working agreement (several agents edit this repo at once)
 
 1. Edit only your own crate directory, plus files this document assigns to you.
-   Never edit `crates/tq-core`. If the contract is missing something, work
+   Never edit `crates/quran-tty-core`. If the contract is missing something, work
    around it and say so in your final report.
-2. Do not depend on another agent's crate. Code against `tq-core` only. The
+2. Do not depend on another agent's crate. Code against `quran-tty-core` only. The
    lead wires the crates together after everyone finishes.
 3. Build and test only your crate: `cargo build -p <crate>`, `cargo test -p <crate>`.
    The `target/` directory is shared, so a build may wait on a lock held by
@@ -45,13 +45,13 @@ Everything is rooted at `/home/claude/tq-app`.
   - `data/fonts/qpc-v1/p{N}.ttf` — page fonts, N = 1..604 without padding.
     Pages 1, 2, 3 and 604 are already there. Source pattern:
     `https://static-cdn.tarteel.ai/qul/fonts/quran_fonts/v1/ttf/p{N}.ttf`
-  - `data/tq.db` — the normalised database the app reads (built by the data agent).
+  - `data/quran-tty.db` — the normalised database the app reads (built by the data agent).
 - `docs/ref/kitty-graphics-protocol.rst` — the protocol spec, from the kitty repo.
 - `out/` — scratch output such as test PNGs (git-ignored).
 - Design mockups (HTML, read them as text): `/home/claude/tq/project/*.dc.html`.
 
-The data directory is found at run time as: `$TQ_DATA_DIR`, else `./data`,
-else the platform data dir (`~/.local/share/tq`, `%APPDATA%\tq`).
+The data directory is found at run time as: `$QURAN_TTY_DATA_DIR`, else `./data`,
+else the platform data dir (`~/.local/share/quran-tty`, `%APPDATA%\quran-tty`).
 
 ## The mushaf layout (verified against the raw database)
 
@@ -92,25 +92,25 @@ missing: half-block characters, then plain text.
 ## Reciting (the reader's own voice)
 
 Recognition is Tilawa (`@tilawa/core`), a TypeScript library, so it runs in
-a Node.js helper process rather than inside tq:
+a Node.js helper process rather than inside quran-tty:
 
 ```
-microphone ──s16le mono──▶ node helper.mjs ──JSON lines──▶ tq
- (tq-audio::Mic)            (data/recite/)                  (recite.rs → App::recite_event)
+microphone ──s16le mono──▶ node helper.mjs ──JSON lines──▶ quran-tty
+ (quran-tty-audio::Mic)            (data/recite/)                  (recite.rs → App::recite_event)
 ```
 
-- `tq-audio::capture` starts the recorder with its output wired straight to
+- `quran-tty-audio::capture` starts the recorder with its output wired straight to
   the helper's stdin: a program (`parec`, `arecord`, `ffmpeg`, or
-  `TQ_MIC_COMMAND`) on Linux, the system input device on Windows and macOS.
-- `crates/tq/assets/recite/helper.mjs` is embedded in the binary and written
+  `QURAN_TTY_MIC_COMMAND`) on Linux, the system input device on Windows and macOS.
+- `crates/quran-tty/assets/recite/helper.mjs` is embedded in the binary and written
   to `data/recite/` at each start, so app and helper always agree. Its
   protocol is described at the top of that file. `package.json` beside it
-  pins the versions; `tq setup recite` runs `npm install` there and removes
+  pins the versions; `quran-tty setup recite` runs `npm install` there and removes
   the runtime's binaries for other operating systems.
 - `recite.rs` owns the processes and turns lines into `Event`s; the main
   loop polls it every 40 ms. `app/recite.rs` is the state: found → jump,
   then follow; mistakes suspected, confirmed or withdrawn.
-- Word numbers: Tilawa's word index within an ayah equals tq's word
+- Word numbers: Tilawa's word index within an ayah equals quran-tty's word
   position for every ayah except 37:130 (checked over all 6,236), which
   `recite::local_word` adjusts.
 - Stopping closes the helper's stdin; it settles what it heard, prints

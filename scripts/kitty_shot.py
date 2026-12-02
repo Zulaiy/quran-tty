@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Simulated screenshot of tq running in a kitty-graphics terminal.
+"""Simulated screenshot of quran-tty running in a kitty-graphics terminal.
 
     python3 scripts/kitty_shot.py BINARY COLSxROWS 'keys' OUT.png [args...]
 
@@ -10,7 +10,7 @@ pasted where it was placed. `<shot>` in the key script writes the picture
 (numbered when used more than once); `<enter>`, `<esc>`, `<tab>` and `<wait>`
 are understood. The program should be told to quit at the end.
 
-The pretend terminal also answers tq's startup questions (graphics support,
+The pretend terminal also answers quran-tty's startup questions (graphics support,
 cell size, device attributes) the way a real one would. Set SHOT_TERMINAL to
 choose how it behaves:
 
@@ -20,7 +20,7 @@ choose how it behaves:
     silent  answers nothing at all; TERM=xterm-256color
 
 This is a decoder written from the protocol spec, not a real terminal: it
-proves that what tq emits decodes to the intended pixels in the intended
+proves that what quran-tty emits decodes to the intended pixels in the intended
 cells. Needs `pyte` and `Pillow`.
 """
 import base64
@@ -179,12 +179,12 @@ def main():
     binary, size, keys, out = sys.argv[1:5]
     args = sys.argv[5:]
     cols, rows = map(int, size.split("x"))
-    config = tempfile.mkdtemp(prefix="tq-shot-")
+    config = tempfile.mkdtemp(prefix="quran-tty-shot-")
     pid, fd = pty.fork()
     mode = os.environ.get("SHOT_TERMINAL", "kitty")
     if pid == 0:
         term_name = "xterm-kitty" if mode == "kitty" else "xterm-256color"
-        env = dict(os.environ, TERM=term_name, COLORTERM="truecolor", TQ_CONFIG_DIR=config)
+        env = dict(os.environ, TERM=term_name, COLORTERM="truecolor", QURAN_TTY_CONFIG_DIR=config)
         for name in ("TMUX", "KITTY_WINDOW_ID", "TERM_PROGRAM", "WEZTERM_EXECUTABLE", "WEZTERM_PANE"):
             env.pop(name, None)
         os.execvpe(binary, [binary] + args, env)
@@ -232,7 +232,7 @@ def main():
             shots += 1
             name = out if shots == 1 else out.replace(".png", f"-{shots}.png")
             term.picture().save(name)
-            print(f"wrote {name}  ({total - marks[-1]} bytes from tq since the last shot)")
+            print(f"wrote {name}  ({total - marks[-1]} bytes from quran-tty since the last shot)")
             marks.append(total)
             for line in term.log:
                 print("  ", line)

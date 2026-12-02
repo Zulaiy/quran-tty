@@ -1055,6 +1055,68 @@ dependencies = [
 ]
 
 [[package]]
+name = "quran-tty"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "quran-tty-audio",
+ "quran-tty-core",
+ "quran-tty-data",
+ "quran-tty-kitty",
+ "quran-tty-render",
+ "ratatui",
+ "serde_json",
+ "sha2",
+ "unicode-width 0.2.0",
+ "ureq",
+]
+
+[[package]]
+name = "quran-tty-audio"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rodio",
+]
+
+[[package]]
+name = "quran-tty-core"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+]
+
+[[package]]
+name = "quran-tty-data"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "quran-tty-core",
+ "rusqlite",
+]
+
+[[package]]
+name = "quran-tty-kitty"
+version = "0.1.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+]
+
+[[package]]
+name = "quran-tty-render"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "png",
+ "quran-tty-core",
+ "rustybuzz",
+ "serde_json",
+ "tiny-skia",
+ "ttf-parser",
+]
+
+[[package]]
 name = "ratatui"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1666,68 +1728,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0bb28d6e049a9766c3bd91a8326e6179f5b132dec87906bb97018ef7a2f3431a"
 dependencies = [
  "winnow",
-]
-
-[[package]]
-name = "tq"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "ratatui",
- "serde_json",
- "sha2",
- "tq-audio",
- "tq-core",
- "tq-data",
- "tq-kitty",
- "tq-render",
- "unicode-width 0.2.0",
- "ureq",
-]
-
-[[package]]
-name = "tq-audio"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rodio",
-]
-
-[[package]]
-name = "tq-core"
-version = "0.1.0"
-dependencies = [
- "anyhow",
-]
-
-[[package]]
-name = "tq-data"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "rusqlite",
- "tq-core",
-]
-
-[[package]]
-name = "tq-kitty"
-version = "0.1.0"
-dependencies = [
- "miniz_oxide 0.8.9",
-]
-
-[[package]]
-name = "tq-render"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "png",
- "rustybuzz",
- "serde_json",
- "tiny-skia",
- "tq-core",
- "ttf-parser",
 ]
 
 [[package]]

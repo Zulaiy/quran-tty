@@ -1,0 +1,9 @@
+[package]
+name = "quran-tty-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared types and traits for quran-tty, a Quran reader for the terminal"
+
+[dependencies]
+anyhow.workspace = true
