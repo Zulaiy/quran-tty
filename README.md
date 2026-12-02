@@ -142,6 +142,13 @@ the other.
 `docs/ARCHITECTURE.md` describes how they fit; `docs/DATA.md` describes the
 database and how the data was verified.
 
+## Licence
+
+quran-tty's own code is licensed under the Apache License, Version 2.0; see
+[LICENSE](LICENSE) and [NOTICE](NOTICE). That covers the code only. The
+data, fonts and recognition model it uses belong to their own sources, on
+their own terms, listed below.
+
 ## Data, fonts and licences
 
 Nothing under `data/` is part of this repository. The scripts fetch it from

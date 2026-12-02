@@ -1,0 +1,13 @@
+quran-tty
+Copyright 2026 the quran-tty authors
+
+Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository also contains the Amiri Quran font
+(crates/quran-tty/assets/AmiriQuran.ttf), which is under the SIL Open Font
+License 1.1; its licence is in crates/quran-tty/assets/AmiriQuran-OFL.txt.
+
+The Quran data, the mushaf page fonts and the recitation recognition model
+are not part of this repository and are not covered by the Apache License.
+They are fetched from their own sources to the user's machine; README.md
+lists them and their terms.
