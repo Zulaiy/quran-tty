@@ -1,4 +1,4 @@
-//! `quran-tty setup`: fetch what quran-tty needs to draw the mushaf.
+//! `qtty setup`: fetch what quran-tty needs to draw the mushaf.
 //!
 //! The page fonts are the property of the King Fahd Glorious Quran Printing
 //! Complex. quran-tty does not ship them; this fetches them once, unmodified, from
@@ -262,9 +262,9 @@ fn ensure_database(dir: &Path, fetch: &dyn Fetch, out: &mut dyn Write) -> Result
     Ok(true)
 }
 
-/// The `quran-tty setup` command. Returns whether everything is now in place.
+/// The `qtty setup` command. Returns whether everything is now in place.
 pub fn run(dir: &Path, fetch: &dyn Fetch, out: &mut dyn Write, live: bool) -> Result<bool> {
-    writeln!(out, "quran-tty setup — data directory: {}", dir.display())?;
+    writeln!(out, "qtty setup — data directory: {}", dir.display())?;
     writeln!(out)?;
     writeln!(out, "  The page fonts are the property of the King Fahd Glorious Quran")?;
     writeln!(out, "  Printing Complex. quran-tty fetches them unmodified, for use on this machine.")?;
@@ -304,9 +304,9 @@ pub fn run(dir: &Path, fetch: &dyn Fetch, out: &mut dyn Write, live: bool) -> Re
     writeln!(out)?;
     let ok = database && summary.failed.is_empty();
     if ok {
-        writeln!(out, "Ready. Run `quran-tty` to start reading.")?;
+        writeln!(out, "Ready. Run `qtty` to start reading.")?;
     } else if !summary.failed.is_empty() {
-        writeln!(out, "Not finished. Run `quran-tty setup` again to fetch what is missing.")?;
+        writeln!(out, "Not finished. Run `qtty setup` again to fetch what is missing.")?;
     } else {
         writeln!(out, "Fonts are in place; the database is still missing (see above).")?;
     }

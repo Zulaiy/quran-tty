@@ -1,4 +1,4 @@
-//! `quran-tty doctor`: what quran-tty can find out about the terminal and its data.
+//! `qtty doctor`: what quran-tty can find out about the terminal and its data.
 //!
 //! Only checks that are really performed are reported: the kitty graphics
 //! query appears with what the terminal actually answered, and the mockup's
@@ -135,7 +135,7 @@ pub fn run(f: &Facts) -> Vec<Check> {
         Some((have, total)) => out.push(check(
             Mark::Warn,
             "page fonts",
-            format!("{have} of {total}; run `quran-tty setup` (missing pages use the fallback font)"),
+            format!("{have} of {total}; run `qtty setup` (missing pages use the fallback font)"),
         )),
         None => {}
     }
@@ -163,7 +163,7 @@ pub fn run(f: &Facts) -> Vec<Check> {
     out
 }
 
-/// The report as plain lines for `quran-tty doctor` in a shell.
+/// The report as plain lines for `qtty doctor` in a shell.
 pub fn render_plain(checks: &[Check], selection: &Selection) -> String {
     let mut s = format!("quran-tty {} · checking your terminal…\n", env!("CARGO_PKG_VERSION"));
     for c in checks {
@@ -175,7 +175,7 @@ pub fn render_plain(checks: &[Check], selection: &Selection) -> String {
         s.push_str(&format!("{mark} {:<14} {}\n", c.key, c.value));
     }
     s.push_str(&format!("\nrenderer → {}\n", selection.chosen.name()));
-    s.push_str("Override: quran-tty --gfx kitty|blocks|text\n");
+    s.push_str("Override: qtty --gfx kitty|blocks|text\n");
     s
 }
 
@@ -219,7 +219,7 @@ mod tests {
 
         let text = render_plain(&checks, &selection);
         assert!(text.contains("renderer → blocks"));
-        assert!(text.contains("Override: quran-tty --gfx kitty|blocks|text"));
+        assert!(text.contains("Override: qtty --gfx kitty|blocks|text"));
         // Nothing from the mockup that quran-tty did not check.
         for absent in ["a=q", "placeholders", "audio", "mpv", "shared memory"] {
             assert!(!text.contains(absent), "{absent}");

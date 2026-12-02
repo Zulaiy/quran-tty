@@ -18,11 +18,11 @@
 //! * [`cache`]: rendered bitmaps keyed by page, size, theme and highlight.
 //! * [`jump`]: parsing of `2:255`, `p 293`, `j 15`, commands, fuzzy names.
 //! * [`history`], [`persist`], [`keymap`], [`doctor`], [`cli`]: jump list,
-//!   saved state, the key map shown by `?`, `quran-tty doctor`, arguments.
+//!   saved state, the key map shown by `?`, `qtty doctor`, arguments.
 //! * [`listen`], [`audio`]: recitation timings and playback; [`recite`]:
 //!   following the reader's own recitation through the Tilawa helper.
 //! * [`demo`]: a synthetic mushaf and a box-drawing renderer for
-//!   development and tests (`quran-tty --demo`).
+//!   development and tests (`qtty --demo`).
 
 pub mod cache;
 pub mod cli;

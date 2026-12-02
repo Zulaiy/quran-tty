@@ -9,8 +9,9 @@ description = "A Quran reader for the terminal"
 name = "quran_tty"
 path = "src/lib.rs"
 
+# The command is short; the project is quran-tty.
 [[bin]]
-name = "quran-tty"
+name = "qtty"
 path = "src/main.rs"
 
 [dependencies]

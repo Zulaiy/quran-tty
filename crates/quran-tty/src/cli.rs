@@ -1,5 +1,5 @@
-//! Command line: `quran-tty`, `quran-tty 2:255`, `quran-tty --page 42`, `quran-tty --gfx kitty|blocks|text`,
-//! `quran-tty --demo`, `quran-tty doctor`.
+//! Command line: `qtty`, `qtty 2:255`, `qtty --page 42`, `qtty --gfx kitty|blocks|text`,
+//! `qtty --demo`, `qtty doctor`.
 
 use std::path::{Path, PathBuf};
 
@@ -13,12 +13,12 @@ pub const USAGE: &str = "\
 quran-tty — a Quran reader for the terminal
 
 USAGE
-    quran-tty                 open where you left off
-    quran-tty 2:255           open at an ayah
-    quran-tty --page 42       open at a mushaf page
-    quran-tty setup           fetch the mushaf page fonts (once)
-    quran-tty setup recite    install what follows your own recitation (needs Node.js)
-    quran-tty doctor          check this terminal and the data
+    qtty                 open where you left off
+    qtty 2:255           open at an ayah
+    qtty --page 42       open at a mushaf page
+    qtty setup           fetch the mushaf page fonts (once)
+    qtty setup recite    install what follows your own recitation (needs Node.js)
+    qtty doctor          check this terminal and the data
 
 OPTIONS
     --gfx kitty|blocks|text   how Arabic is drawn (default: best available)
@@ -27,7 +27,7 @@ OPTIONS
     -h, --help                this text
     -V, --version             version
 
-Inside quran-tty, press ? for the keys and : to jump anywhere.";
+Inside qtty, press ? for the keys and : to jump anywhere.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Action {
@@ -35,7 +35,7 @@ pub enum Action {
     Read,
     Doctor,
     Setup,
-    /// `quran-tty setup recite`
+    /// `qtty setup recite`
     SetupRecite,
     Help,
     Version,
@@ -110,7 +110,7 @@ where
 /// data directory (`~/.local/share/quran-tty`, `%APPDATA%\quran-tty`). The first candidate
 /// that holds `quran-tty.db` wins. With none: `$QURAN_TTY_DATA_DIR` if set, else `./data`
 /// if that directory exists, else the platform directory, which is where
-/// `quran-tty setup` then puts things.
+/// `qtty setup` then puts things.
 pub fn data_dir() -> PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = Vec::new();

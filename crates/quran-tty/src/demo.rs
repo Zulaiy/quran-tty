@@ -1,6 +1,6 @@
 //! Demo backends: a small synthetic mushaf and a renderer that draws word
 //! boxes. They exist so the app can be developed, tested and shown without
-//! the real database and fonts. `quran-tty --demo` runs with them.
+//! the real database and fonts. `qtty --demo` runs with them.
 //!
 //! WHAT IS REAL AND WHAT IS NOT. Surah 1 (Al-Fātiḥah) carries its real
 //! Uthmani text, copied from the design mockups, on page 1 with the line

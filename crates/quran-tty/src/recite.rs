@@ -5,7 +5,7 @@
 //! microphone audio into it and reads back, line by line, where the reciter
 //! is and which mistakes it hears. Nothing is sent anywhere.
 //!
-//! `quran-tty setup recite` installs the helper and its model under
+//! `qtty setup recite` installs the helper and its model under
 //! `<data>/recite/`. This module is the I/O half; `app/recite.rs` decides
 //! what the app does with what is heard.
 
@@ -154,7 +154,7 @@ impl Status {
             (Some(_), Some(v)) if v < MIN_NODE => {
                 format!("needs Node.js {}.{} or newer (found {}.{})", MIN_NODE.0, MIN_NODE.1, v.0, v.1)
             }
-            _ if !self.installed || !self.model => "not set up: run `quran-tty setup recite`".to_string(),
+            _ if !self.installed || !self.model => "not set up: run `qtty setup recite`".to_string(),
             (_, Some(v)) => format!("ready (Tilawa, Node.js {}.{})", v.0, v.1),
             (_, None) => "Node.js found but it would not report its version".to_string(),
         }
@@ -298,10 +298,10 @@ fn dir_size(path: &Path) -> u64 {
         .sum()
 }
 
-/// `quran-tty setup recite`: install the helper's packages and download the model.
+/// `qtty setup recite`: install the helper's packages and download the model.
 /// Returns whether reciting is ready afterwards.
 pub fn setup(data_dir: &Path, out: &mut dyn Write) -> Result<bool> {
-    writeln!(out, "quran-tty setup recite — follow your own recitation")?;
+    writeln!(out, "qtty setup recite — follow your own recitation")?;
     writeln!(out)?;
     writeln!(out, "  Recognition is Tilawa (github.com/yazinsai/tilawa), which runs on this")?;
     writeln!(out, "  machine under Node.js. Your voice is not sent anywhere.")?;
@@ -376,11 +376,11 @@ pub fn setup(data_dir: &Path, out: &mut dyn Write) -> Result<bool> {
     writeln!(out)?;
     let ok = ready && after.ready();
     if ok && mic_ok {
-        writeln!(out, "Ready. In quran-tty, press r and start reciting.")?;
+        writeln!(out, "Ready. In qtty, press r and start reciting.")?;
     } else if ok {
         writeln!(out, "The recogniser is ready, but there is no way to record yet (see above).")?;
     } else {
-        writeln!(out, "Not finished. Run `quran-tty setup recite` again.")?;
+        writeln!(out, "Not finished. Run `qtty setup recite` again.")?;
     }
     Ok(ok)
 }
@@ -438,7 +438,7 @@ mod tests {
         assert!(!old.ready());
         assert!(old.describe().contains("found 18.19"));
         let bare = Status { node: Some("node".into()), node_version: Some((22, 3)), installed: false, model: false };
-        assert_eq!(bare.describe(), "not set up: run `quran-tty setup recite`");
+        assert_eq!(bare.describe(), "not set up: run `qtty setup recite`");
         let ready = Status { node: Some("node".into()), node_version: Some((22, 3)), installed: true, model: true };
         assert!(ready.ready());
         assert_eq!(ready.describe(), "ready (Tilawa, Node.js 22.3)");

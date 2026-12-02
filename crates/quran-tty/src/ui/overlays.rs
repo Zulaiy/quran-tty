@@ -581,7 +581,7 @@ fn doctor(app: &App, buf: &mut Buffer, area: Rect) -> Rect {
         x0,
         inner.y,
         text_w,
-        &[("quran-tty doctor", fg(theme::BRIGHT)), ("  ", Style::new()), (concat!("quran-tty ", env!("CARGO_PKG_VERSION"), " · what quran-tty found out about this terminal"), fg(theme::DIM))],
+        &[("qtty doctor", fg(theme::BRIGHT)), ("  ", Style::new()), (concat!("quran-tty ", env!("CARGO_PKG_VERSION"), " · what quran-tty found out about this terminal"), fg(theme::DIM))],
     );
     chrome::hrule(buf, Rect::new(inner.x, inner.y + 1, inner.width, 1), theme::BORDER);
     let (rest, foot) = footer(buf, inner, 1);
@@ -591,7 +591,7 @@ fn doctor(app: &App, buf: &mut Buffer, area: Rect) -> Rect {
     let mut y = rest.y + 3;
     let bottom = rest.bottom();
     if app.doctor.is_empty() && y < bottom {
-        put_fit(buf, x0, y, text_w, "no report: run `quran-tty doctor` from the shell", fg(theme::DIM));
+        put_fit(buf, x0, y, text_w, "no report: run `qtty doctor` from the shell", fg(theme::DIM));
         y += 1;
     }
     for c in &app.doctor {
@@ -621,7 +621,7 @@ fn doctor(app: &App, buf: &mut Buffer, area: Rect) -> Rect {
             x0,
             y,
             text_w,
-            &[("renderer → ", fg(theme::DIM)), (app.gfx().name(), bold(theme::ACCENT)), ("   override: ", fg(theme::DIM)), ("quran-tty --gfx kitty|blocks|text", fg(theme::BRIGHT)), (" or ", fg(theme::DIM)), (":set gfx …", fg(theme::BRIGHT))],
+            &[("renderer → ", fg(theme::DIM)), (app.gfx().name(), bold(theme::ACCENT)), ("   override: ", fg(theme::DIM)), ("qtty --gfx kitty|blocks|text", fg(theme::BRIGHT)), (" or ", fg(theme::DIM)), (":set gfx …", fg(theme::BRIGHT))],
         );
         y += 2;
     }

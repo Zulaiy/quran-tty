@@ -681,7 +681,7 @@ fn marks_and_doctor_overlays() {
         let buf = render(&mut app, w, h);
         dump("doctor", &buf);
         let r = rows(&buf);
-        assert_has(&r, "quran-tty doctor");
+        assert_has(&r, "qtty doctor");
         assert_has(&r, "kitty (TERM=xterm-kitty)");
         assert_has(&r, "10 × 22 px");
         assert_has(&r, "renderer → blocks");

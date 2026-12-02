@@ -339,7 +339,7 @@ impl App {
         match (&self.overlay, self.mode) {
             (Overlay::Palette(_), _) => "quran-tty — jump".to_string(),
             (Overlay::Help(_), _) => "quran-tty — help".to_string(),
-            (Overlay::Doctor, _) => "quran-tty doctor".to_string(),
+            (Overlay::Doctor, _) => "qtty doctor".to_string(),
             (Overlay::Catalogue(_), _) => "quran-tty — add a translation".to_string(),
             (Overlay::Reciters(_), _) => "quran-tty — reciters".to_string(),
             (_, Mode::Search) => "quran-tty — search".to_string(),

@@ -1384,10 +1384,10 @@ fn stopping_before_anything_was_recognised_says_so() {
 fn failures_end_the_session_with_a_message() {
     let mut app = demo_app();
     keys(&mut app, "r");
-    app.recite_failed("reciting is not set up: run `quran-tty setup recite`");
+    app.recite_failed("reciting is not set up: run `qtty setup recite`");
     assert_eq!(app.recite.state, ReciteState::Off);
     assert!(is_error(&app));
-    assert_eq!(message(&app), "cannot listen: reciting is not set up: run `quran-tty setup recite`");
+    assert_eq!(message(&app), "cannot listen: reciting is not set up: run `qtty setup recite`");
 
     let mut app = reciting_app();
     app.recite_event(Heard::Error("model file is damaged".into()));

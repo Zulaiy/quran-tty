@@ -67,7 +67,7 @@ fn open_backends(args: &Args) -> Result<Backends> {
     // Without its page fonts a page is drawn with the fallback font: it
     // reads correctly but is not the mushaf's own hand or line breaks.
     let (have, total) = setup::page_fonts_present(&dir);
-    let note = (have < total).then(|| format!("{have} of {total} page fonts found: run `quran-tty setup`"));
+    let note = (have < total).then(|| format!("{have} of {total} page fonts found: run `qtty setup`"));
     let renderer = quran_tty_render::Renderer::new(quran_tty_render::FontConfig::from_data_dir(&dir));
     Ok(Backends {
         store: Box::new(store),
@@ -227,7 +227,7 @@ fn run(args: Args) -> Result<()> {
     }
 
     if !io::stdout().is_terminal() || !io::stdin().is_terminal() {
-        bail!("quran-tty is an interactive program and needs a terminal (try `quran-tty doctor`, or `quran-tty --help`)");
+        bail!("quran-tty is an interactive program and needs a terminal (try `qtty doctor`, or `qtty --help`)");
     }
 
     let saved = state.as_ref().map(|p| persist::load(p)).unwrap_or_default();
@@ -430,7 +430,7 @@ fn run(args: Args) -> Result<()> {
     restore_terminal();
     if let Some(path) = &state {
         if let Err(e) = persist::save(path, &app.saved()) {
-            eprintln!("quran-tty: could not save to {}: {e}", path.display());
+            eprintln!("qtty: could not save to {}: {e}", path.display());
         }
     }
     result
@@ -440,7 +440,7 @@ fn main() {
     let args = match cli::parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(e) => {
-            eprintln!("quran-tty: {e}\n\n{}", cli::USAGE);
+            eprintln!("qtty: {e}\n\n{}", cli::USAGE);
             std::process::exit(2);
         }
     };
@@ -449,7 +449,7 @@ fn main() {
         Action::Version => println!("quran-tty {}", env!("CARGO_PKG_VERSION")),
         Action::Read | Action::Doctor | Action::Setup | Action::SetupRecite => {
             if let Err(e) = run(args) {
-                eprintln!("quran-tty: {e:#}");
+                eprintln!("qtty: {e:#}");
                 std::process::exit(1);
             }
         }

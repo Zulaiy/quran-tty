@@ -105,7 +105,7 @@ microphone ──s16le mono──▶ node helper.mjs ──JSON lines──▶ q
 - `crates/quran-tty/assets/recite/helper.mjs` is embedded in the binary and written
   to `data/recite/` at each start, so app and helper always agree. Its
   protocol is described at the top of that file. `package.json` beside it
-  pins the versions; `quran-tty setup recite` runs `npm install` there and removes
+  pins the versions; `qtty setup recite` runs `npm install` there and removes
   the runtime's binaries for other operating systems.
 - `recite.rs` owns the processes and turns lines into `Event`s; the main
   loop polls it every 40 ms. `app/recite.rs` is the state: found → jump,

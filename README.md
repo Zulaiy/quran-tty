@@ -10,6 +10,8 @@ Status: early. It reads, navigates, searches and studies word by word. It has
 been tested with automated tests and a simulated terminal, not yet in a real
 one.
 
+The project is quran-tty; the command you type is `qtty`.
+
 ## Get it running
 
 You need Rust (stable) and a terminal that supports kitty graphics: kitty,
@@ -21,9 +23,13 @@ cargo run --release -p quran-tty -- setup
 
 # 2. Read
 cargo run --release -p quran-tty
+
+# Or install the `qtty` command once and use that from then on
+cargo install --path crates/quran-tty
+qtty
 ```
 
-`quran-tty setup` needs `data/quran-tty.db`. If your copy of the project came without it,
+`qtty setup` needs `data/quran-tty.db`. If your copy of the project came without it,
 build it first (Python 3, about 2.5 minutes):
 
 ```sh
@@ -49,10 +55,10 @@ how big a cell is, so this normally needs no flags. Two overrides exist:
 ## Using it
 
 ```
-quran-tty                 resume where you left off
-quran-tty 2:255           open at an ayah
-quran-tty --page 42       open at a page
-quran-tty --demo          built-in demo data, no downloads needed
+qtty                 resume where you left off
+qtty 2:255           open at an ayah
+qtty --page 42       open at a page
+qtty --demo          built-in demo data, no downloads needed
 ```
 
 | Key | Does |
@@ -86,7 +92,7 @@ recitation with you.
 
 Sound comes from the system's audio device on Windows and macOS. On Linux
 (including WSL) quran-tty uses `mpv` or `ffplay`, so install one of them:
-`sudo apt install mpv`. `quran-tty doctor` says what it found. `QURAN_TTY_AUDIO_PLAYER`
+`sudo apt install mpv`. `qtty doctor` says what it found. `QURAN_TTY_AUDIO_PLAYER`
 forces a choice: `builtin`, `mpv` or `ffplay`.
 
 Recordings and word timings come from quran.com when first needed and are
@@ -105,18 +111,18 @@ on your machine. Your voice is not sent anywhere. It needs Node.js 20.12 or
 newer and a one-time install:
 
 ```sh
-quran-tty setup recite     # about 110 MB under data/recite/: packages and a 25 MB model
+qtty setup recite     # about 110 MB under data/recite/: packages and a 25 MB model
 ```
 
 The microphone is the system's input device on Windows and macOS. On Linux
 (including WSL) quran-tty records with `parec`, `arecord` or `ffmpeg`, whichever it
-finds. `quran-tty doctor` shows a `recite` line saying what is ready.
+finds. `qtty doctor` shows a `recite` line saying what is ready.
 `QURAN_TTY_MIC_COMMAND` replaces the recorder with any command that writes mono
 16-bit PCM to its output (`QURAN_TTY_MIC_RATE` gives its sample rate, 16000 unless
 set); that is also how to feed a recording in for a trial:
 
 ```sh
-QURAN_TTY_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16000 -f s16le -" quran-tty
+QURAN_TTY_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16000 -f s16le -" qtty
 ```
 
 Playing a recitation and listening to yours take turns: starting one stops
@@ -151,7 +157,7 @@ the original sources to your machine:
   machine. Their licences vary; check a translation's own terms before
   sharing it.
 - Recitation recognition: Tilawa (`@tilawa/core`, MIT) and its model
-  (weights CC BY 4.0), installed by `quran-tty setup recite` from npm and
+  (weights CC BY 4.0), installed by `qtty setup recite` from npm and
   tilawa.dev; `crates/quran-tty/assets/recite/helper.mjs` is the small script quran-tty
   runs it through.
 - Fallback font: Amiri Quran (SIL OFL 1.1). This one is in the repository
@@ -166,7 +172,7 @@ build that bundles them.
 ```sh
 cargo test --workspace
 cargo run -p quran-tty-render --example page -- crates/quran-tty-render/tests/fixtures/page003.json out/p3.png
-python3 scripts/kitty_shot.py target/release/quran-tty 160x48 '<shot>q' out/shot.png 18:10
+python3 scripts/kitty_shot.py target/release/qtty 160x48 '<shot>q' out/shot.png 18:10
 ```
 
 The last command runs quran-tty in a pretend kitty terminal, decodes the images it

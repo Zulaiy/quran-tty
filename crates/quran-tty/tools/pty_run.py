@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run the real quran-tty binary in a pseudo-terminal with scripted keys.
 
-    python3 -I crates/quran-tty/tools/pty_run.py target/debug/quran-tty COLSxROWS TERM 'keys' [args...]
+    python3 -I crates/quran-tty/tools/pty_run.py target/debug/qtty COLSxROWS TERM 'keys' [args...]
 
 Keys are sent one at a time; `<enter>`, `<esc>`, `<tab>`, `<bs>`, `<c-o>`,
 `<wait>` and `<resize>` are understood. The screen quran-tty draws is reconstructed
