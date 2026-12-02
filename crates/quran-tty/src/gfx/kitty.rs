@@ -88,6 +88,24 @@ impl Graphics for Kitty {
         out.flush()
     }
 
+    fn move_to(&mut self, mut out: &mut dyn Write, slot: u32, area: Rect, z: i32) -> io::Result<bool> {
+        if area.width == 0 || area.height == 0 {
+            return Ok(false);
+        }
+        // The id that holds the slot's current picture.
+        let (a, b) = Self::image_ids(slot);
+        let id = if self.flipped.contains(&slot) { b } else { a };
+        // Take the picture off the screen but keep its data, then put it
+        // down again in the new place. Both arrive in one write, so the
+        // terminal draws only the result.
+        self.encoder.delete(&mut out, Delete::Image { id, placement: None, free: false })?;
+        write!(out, "\x1b[{};{}H", area.y + 1, area.x + 1)?;
+        let placement = Placement::cells(area.width.into(), area.height.into()).keep_cursor().z_index(z);
+        self.encoder.place(&mut out, id, &placement)?;
+        out.flush()?;
+        Ok(true)
+    }
+
     fn hide(&mut self, mut out: &mut dyn Write, slot: u32) -> io::Result<()> {
         // Quiet mode means an id that shows nothing is silently ignored.
         let (a, b) = Self::image_ids(slot);
@@ -141,6 +159,30 @@ mod tests {
         let c = controls(&out);
         assert!(c[0].starts_with(&format!("a=t,i={a},")), "{c:?}");
         assert_eq!(c[2], format!("a=d,d=I,i={b},q=2"));
+    }
+
+    #[test]
+    fn moving_replaces_the_placement_and_keeps_the_data() {
+        let bitmap = Bitmap::new(40, 60);
+        let mut k = kitty();
+        let mut out = Vec::new();
+        k.show(&mut out, 3, Rect::new(5, 2, 4, 3), 1, &bitmap).unwrap();
+        let (a, b) = Kitty::image_ids(3);
+        // The first picture of a slot lives under its second id.
+        let mut out = Vec::new();
+        assert!(k.move_to(&mut out, 3, Rect::new(5, 1, 4, 3), 1).unwrap());
+        assert_eq!(controls(&out), vec![format!("a=d,d=i,i={b},q=2"), format!("a=p,i={b},c=4,r=3,z=1,C=1,q=2")]);
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.find("a=d").unwrap() < text.find("\x1b[2;6H").unwrap());
+        assert!(text.find("\x1b[2;6H").unwrap() < text.find("a=p").unwrap());
+        // No pixels travel.
+        assert!(out.len() < 100, "{} bytes", out.len());
+
+        // After another picture the slot's data is under the first id.
+        k.show(&mut Vec::new(), 3, Rect::new(5, 1, 4, 3), 1, &bitmap).unwrap();
+        let mut out = Vec::new();
+        k.move_to(&mut out, 3, Rect::new(5, 0, 4, 3), 1).unwrap();
+        assert_eq!(controls(&out)[1], format!("a=p,i={a},c=4,r=3,z=1,C=1,q=2"));
     }
 
     #[test]

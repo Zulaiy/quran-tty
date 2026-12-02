@@ -113,6 +113,13 @@ pub trait Graphics {
         Ok(())
     }
 
+    /// [`Paint::Overlay`]: move the picture `slot` already shows to `area`,
+    /// which has the same size in cells, without sending its pixels again.
+    /// Returns `false` when the backend cannot, and `show` is needed.
+    fn move_to(&mut self, _out: &mut dyn Write, _slot: u32, _area: Rect, _z: i32) -> io::Result<bool> {
+        Ok(false)
+    }
+
     /// [`Paint::Overlay`]: remove a slot's image. Hiding a slot that shows
     /// nothing must be harmless.
     fn hide(&mut self, _out: &mut dyn Write, _slot: u32) -> io::Result<()> {
@@ -146,6 +153,8 @@ pub struct FlushPlan {
 #[derive(Debug, Default)]
 pub struct ImageLayer {
     shown: BTreeMap<u32, (u64, Rect)>,
+    /// Number of images moved without being sent again.
+    pub moved: u64,
     /// Slots that were on screen before the last `invalidate`. The terminal
     /// may or may not still show them, so they are hidden or re-sent.
     stale: BTreeSet<u32>,
@@ -210,6 +219,16 @@ impl ImageLayer {
         self.stale.clear();
         for &i in &plan.show {
             let r = &requests[i];
+            // The same pixels somewhere else (a scroll): move, do not re-send.
+            let same_pixels = self
+                .shown
+                .get(&r.slot)
+                .is_some_and(|(key, at)| *key == r.key && (at.width, at.height) == (r.area.width, r.area.height));
+            if same_pixels && gfx.move_to(out, r.slot, r.area, r.z)? {
+                self.shown.insert(r.slot, (r.key, r.area));
+                self.moved += 1;
+                continue;
+            }
             gfx.show(out, r.slot, r.area, r.z, &r.bitmap)?;
             self.shown.insert(r.slot, (r.key, r.area));
             self.sent += 1;
@@ -396,18 +415,21 @@ pub mod testing {
     #[derive(Debug, Clone, PartialEq, Eq)]
     pub enum Op {
         Show { slot: u32, area: Rect, w: u32, h: u32 },
+        Move { slot: u32, area: Rect },
         Hide { slot: u32 },
     }
 
     pub struct Recorder {
         pub cell: (u16, u16),
         pub ops: Rc<std::cell::RefCell<Vec<Op>>>,
+        /// Whether this backend can move a picture without its pixels.
+        pub moves: bool,
     }
 
     impl Recorder {
         pub fn new(cell: (u16, u16)) -> (Self, Rc<std::cell::RefCell<Vec<Op>>>) {
             let ops = Rc::new(std::cell::RefCell::new(Vec::new()));
-            (Self { cell, ops: ops.clone() }, ops)
+            (Self { cell, ops: ops.clone(), moves: false }, ops)
         }
     }
 
@@ -431,6 +453,12 @@ pub mod testing {
         ) -> io::Result<()> {
             self.ops.borrow_mut().push(Op::Show { slot, area, w: bitmap.width, h: bitmap.height });
             Ok(())
+        }
+        fn move_to(&mut self, _out: &mut dyn Write, slot: u32, area: Rect, _z: i32) -> io::Result<bool> {
+            if self.moves {
+                self.ops.borrow_mut().push(Op::Move { slot, area });
+            }
+            Ok(self.moves)
         }
         fn hide(&mut self, _out: &mut dyn Write, slot: u32) -> io::Result<()> {
             self.ops.borrow_mut().push(Op::Hide { slot });
@@ -484,6 +512,47 @@ mod tests {
         assert_eq!(ops.borrow().last(), Some(&Op::Hide { slot: 1 }));
         layer.flush(&mut out, &mut gfx, &[]).unwrap();
         assert_eq!(ops.borrow().len(), 4);
+    }
+
+    #[test]
+    fn a_picture_that_only_moved_is_not_sent_again() {
+        let (mut rec, ops) = Recorder::new((10, 20));
+        rec.moves = true;
+        let mut layer = ImageLayer::new();
+        let mut out = Vec::new();
+        let at = |y| Rect::new(2, y, 30, 4);
+        layer.flush(&mut out, &mut rec, &[req(7, 1, at(10))]).unwrap();
+        // Scrolled up one row: same pixels, same size.
+        layer.flush(&mut out, &mut rec, &[req(7, 1, at(9))]).unwrap();
+        // Other pixels in the same place, then another size: both are sent.
+        layer.flush(&mut out, &mut rec, &[req(7, 2, at(9))]).unwrap();
+        layer.flush(&mut out, &mut rec, &[req(7, 2, Rect::new(2, 9, 30, 3))]).unwrap();
+        assert_eq!(
+            *ops.borrow(),
+            vec![
+                Op::Show { slot: 7, area: at(10), w: 1, h: 1 },
+                Op::Move { slot: 7, area: at(9) },
+                Op::Show { slot: 7, area: at(9), w: 1, h: 1 },
+                Op::Show { slot: 7, area: Rect::new(2, 9, 30, 3), w: 1, h: 1 },
+            ]
+        );
+        assert_eq!((layer.sent, layer.moved), (3, 1));
+
+        // A backend that cannot move gets the picture again.
+        let (mut plain, ops) = Recorder::new((10, 20));
+        let mut layer = ImageLayer::new();
+        layer.flush(&mut out, &mut plain, &[req(7, 1, at(10))]).unwrap();
+        layer.flush(&mut out, &mut plain, &[req(7, 1, at(9))]).unwrap();
+        assert_eq!(ops.borrow().len(), 2);
+        assert!(ops.borrow().iter().all(|op| matches!(op, Op::Show { .. })));
+        // After the screen was cleared nothing is there to move.
+        let (mut rec, ops) = Recorder::new((10, 20));
+        rec.moves = true;
+        let mut layer = ImageLayer::new();
+        layer.flush(&mut out, &mut rec, &[req(7, 1, at(10))]).unwrap();
+        layer.invalidate();
+        layer.flush(&mut out, &mut rec, &[req(7, 1, at(9))]).unwrap();
+        assert!(matches!(ops.borrow().last(), Some(Op::Show { .. })));
     }
 
     #[test]

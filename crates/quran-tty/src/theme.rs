@@ -34,6 +34,7 @@ pub const CHIP_SEARCH: Color = rgb(0xD7A6F0);
 pub const CHIP_DOCTOR: Color = rgb(0x8B95A3);
 pub const CHIP_LISTEN: Color = rgb(0x9DB4FF);
 pub const CHIP_RECITE: Color = rgb(0x8FD694);
+pub const CHIP_TAFSIR: Color = rgb(0xE8C27A);
 pub const ERROR: Color = rgb(0xF08A8A);
 /// Arabic drawn straight onto the dark background (study view).
 pub const INK_ON_DARK: Rgba = Rgba::rgb(0xED, 0xE6, 0xD3);

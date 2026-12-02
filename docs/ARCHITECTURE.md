@@ -115,3 +115,27 @@ microphone ──s16le mono──▶ node helper.mjs ──JSON lines──▶ q
   `recite::local_word` adjusts.
 - Stopping closes the helper's stdin; it settles what it heard, prints
   `end` and exits. Dropping the session kills both processes.
+
+## Tafsir
+
+- `tafsir.rs`: the list of tafsirs and one ayah's entry, both from the
+  quran.com API (`/resources/tafsirs`, `/tafsirs/{id}/by_ayah/{s}:{a}`).
+  `blocks()` turns the API's HTML into `Heading`, `Text` and `Arabic`
+  blocks; a paragraph is `Arabic` when most of its letters are in Arabic
+  script. Control characters are dropped, so fetched text cannot carry
+  escape sequences to the terminal. `Shelf` keeps the raw answer in
+  `data/tafsir/{id}/{SSSAAA}.json`, once for every ayah the entry covers
+  (many tafsirs comment on a group of ayahs together).
+- `app/tafsir.rs`: `Mode::Tafsir`, scrolling, and following the selection
+  (`tafsir_follow` after every key). Effects `LoadTafsir` and
+  `FetchTafsirSources`; the main loop answers from the shelf without
+  drawing, or draws "fetching" and then blocks on the network.
+- `ui/tafsir.rs`: the entry is laid out as rows. Text blocks are wrapped
+  terminal text. Arabic blocks go through `render_text` as words without
+  glyph codes, which sets them in the Unicode font (`RenderKey::Prose`).
+  Block heights are measured once per width (`TafsirLayout`). A block cut
+  by the edge of the view is cropped with `place_window`.
+- Scrolling moves pictures: when a slot shows the same pixels at another
+  position, `ImageLayer` asks the backend to `move_to` instead of sending
+  the bitmap again (kitty: delete the placement, keep the data, place it
+  again). Only blocks crossing the top or bottom edge are re-sent.

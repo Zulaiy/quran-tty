@@ -42,7 +42,7 @@ pub const READ: KeyGroup = KeyGroup {
         k("v", "page view ⇄ study view"),
         k("w  b", "next / previous word"),
         k("T", "compare translations"),
-        soon("t", "tafsir"),
+        k("t", "tafsir (s: choose which)"),
         soon("*", "ayahs sharing this root"),
         k("m", "mark this ayah"),
         k("'", "jump to a mark"),

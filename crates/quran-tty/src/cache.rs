@@ -28,6 +28,14 @@ pub enum RenderKey {
         theme: [u8; 16],
         highlight_word: Option<u32>,
     },
+    /// Free Arabic text (not words of the mushaf), wrapped to `width`.
+    Prose {
+        /// Hash of the text.
+        text: u64,
+        width: u32,
+        font_cpx: u32,
+        theme: [u8; 16],
+    },
 }
 
 impl RenderKey {

@@ -18,6 +18,7 @@ mod overlays;
 mod reader;
 mod search;
 mod study;
+mod tafsir;
 #[cfg(test)]
 mod tests;
 
@@ -53,6 +54,11 @@ pub mod slots {
     pub const PREVIEW: u32 = 500;
     /// Compare view: the ayah's Arabic.
     pub const COMPARE_AYAH: u32 = 600;
+    /// Tafsir view: the ayah's Arabic.
+    pub const TAFSIR_AYAH: u32 = 700;
+    /// Tafsir view: the Arabic paragraphs in view, `TAFSIR_BLOCKS` of them.
+    pub const TAFSIR_BLOCK: u32 = 710;
+    pub const TAFSIR_BLOCKS: u32 = 100;
 }
 
 /// Mushaf page proportions, width over height, in pixels.
@@ -110,6 +116,7 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         Mode::Study => study::draw(app, buf, body),
         Mode::Search => search::draw(app, buf, body),
         Mode::Compare => compare::draw(app, buf, body),
+        Mode::Tafsir => tafsir::draw(app, buf, body),
     };
     // While something plays, the status bar says so on every screen.
     if let Some(label) = app.listen_label() {

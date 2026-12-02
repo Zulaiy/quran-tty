@@ -24,6 +24,8 @@ pub struct Saved {
     pub hidden: Vec<String>,
     /// Recitation id and reciter name.
     pub reciter: Option<(u32, String)>,
+    /// Id of the tafsir at its source, and its name.
+    pub tafsir: Option<(u32, String)>,
     pub marks: BTreeMap<char, AyahRef>,
 }
 
@@ -50,6 +52,9 @@ impl Saved {
         }
         if let Some((id, name)) = &self.reciter {
             s.push_str(&format!("reciter = \"{id} {}\"\n", name.replace('"', "'")));
+        }
+        if let Some((id, name)) = &self.tafsir {
+            s.push_str(&format!("tafsir = \"{id} {}\"\n", name.replace('"', "'")));
         }
         if !self.marks.is_empty() {
             s.push_str("\n[marks]\n");
@@ -93,6 +98,13 @@ impl Saved {
                 }
                 ("", "reciter") => {
                     out.reciter = value.split_once(' ').and_then(|(id, name)| {
+                        let name = name.trim();
+                        let id = id.parse().ok()?;
+                        (!name.is_empty()).then(|| (id, name.to_string()))
+                    });
+                }
+                ("", "tafsir") => {
+                    out.tafsir = value.split_once(' ').and_then(|(id, name)| {
                         let name = name.trim();
                         let id = id.parse().ok()?;
                         (!name.is_empty()).then(|| (id, name.to_string()))
@@ -160,6 +172,7 @@ mod tests {
             translation: Some("qc.20".to_string()),
             hidden: vec!["en.pickthall".to_string(), "qc.32".to_string()],
             reciter: Some((12, "Mahmoud Khalil Al-Husary · Muallim".to_string())),
+            tafsir: Some((168, "Ma'arif al-Quran".to_string())),
             marks: BTreeMap::new(),
         };
         s.marks.insert('a', AyahRef::new(18, 10));

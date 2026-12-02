@@ -38,6 +38,7 @@ pub mod pixels;
 pub mod probe;
 pub mod recite;
 pub mod setup;
+pub mod tafsir;
 pub mod text;
 pub mod theme;
 pub mod translations;

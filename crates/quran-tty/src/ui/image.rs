@@ -108,6 +108,25 @@ pub fn text_image(
     Ok((img, id))
 }
 
+/// Free Arabic text wrapped to `width` pixels. `words` are the words of
+/// `text`, which also identifies the picture.
+pub fn prose_image(app: &mut App, text: &str, words: &[Word], width: u32, font_px: f32, theme: Theme) -> Result<Image> {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    let key = RenderKey::Prose {
+        text: h.finish(),
+        width,
+        font_cpx: (font_px * 100.0).round().max(0.0) as u32,
+        theme: theme_key(&theme),
+    };
+    let id = key.id();
+    let opts = TextOptions { width, font_px, theme, highlight_word: None };
+    let App { cache, renderer, .. } = app;
+    let img = cache.get_or_render(key, || renderer.render_text(words, &opts))?;
+    Ok((img, id))
+}
+
 /// Put a bitmap that is already exactly `area` in size on screen.
 fn place(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, key: u64, bitmap: Rc<Bitmap>) {
     if area.is_empty() || area.intersection(buf.area) != area {

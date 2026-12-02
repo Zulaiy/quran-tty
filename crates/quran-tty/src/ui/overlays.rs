@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use super::chrome::{self, bold, fg, put, put_fit, put_right, put_segs};
-use crate::app::{App, Catalogue, CatalogueStatus, HelpState, Overlay, Palette, Reciters, Section};
+use crate::app::{App, Catalogue, CatalogueStatus, HelpState, Overlay, Palette, Reciters, Section, TafsirSources};
 use crate::doctor::Mark;
 use crate::keymap::{self, KeyGroup};
 use crate::text::{width, wrap};
@@ -22,6 +22,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer, area: Rect) -> Rect {
         Overlay::Doctor => doctor(app, buf, area),
         Overlay::Catalogue(c) => catalogue(app, buf, area, c),
         Overlay::Reciters(r) => reciters(app, buf, area, r),
+        Overlay::TafsirSources(s) => tafsir_sources(app, buf, area, s),
     }
 }
 
@@ -29,18 +30,38 @@ pub fn draw(app: &mut App, buf: &mut Buffer, area: Rect) -> Rect {
 // Choose a reciter
 // ---------------------------------------------------------------------------
 
-fn reciters(app: &App, buf: &mut Buffer, area: Rect, r: &Reciters) -> Rect {
-    let w = area.width.saturating_sub(4).min(64);
-    let h = area.height.saturating_sub(2).min(r.items.len().max(3) as u16 + 6);
+/// One row of a [`pick_list`]: its label, a dim note after it, and whether
+/// it is the one in use.
+struct Pick {
+    label: String,
+    note: String,
+    current: bool,
+}
+
+/// A popup with a list to choose one thing from. `loaded` is `None` while
+/// the list is being fetched.
+#[allow(clippy::too_many_arguments)]
+fn pick_list(
+    buf: &mut Buffer,
+    area: Rect,
+    title: &str,
+    what: &str,
+    max_w: u16,
+    loaded: &Option<std::result::Result<(), String>>,
+    items: &[Pick],
+    sel: usize,
+) -> Rect {
+    let w = area.width.saturating_sub(4).min(max_w);
+    let h = area.height.saturating_sub(2).min(items.len().max(3) as u16 + 6);
     if w < 24 || h < 6 {
         let rect = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, area.height.min(1));
         chrome::clear(buf, rect, Style::new().bg(theme::POP_BG));
-        put_fit(buf, rect.x, rect.y, rect.width, "reciters: the window is too small", fg(theme::DIM));
+        put_fit(buf, rect.x, rect.y, rect.width, &format!("{what}: the window is too small"), fg(theme::DIM));
         return rect;
     }
     let rect = Rect::new(area.x + (area.width - w) / 2, area.y + ((area.height - h) / 2).min(3), w, h);
     let inner = popup(buf, rect);
-    put(buf, inner.x + 2, inner.y, inner.width.saturating_sub(4), "Reciter", bold(theme::ACCENT));
+    put(buf, inner.x + 2, inner.y, inner.width.saturating_sub(4), title, bold(theme::ACCENT));
     chrome::hrule(buf, Rect::new(inner.x, inner.y + 1, inner.width, 1), theme::BORDER);
     let key = fg(theme::BRIGHT);
     let dim = fg(theme::DIM);
@@ -55,9 +76,9 @@ fn reciters(app: &App, buf: &mut Buffer, area: Rect, r: &Reciters) -> Rect {
         );
     }
     let list = Rect::new(rest.x, rest.y + 2, rest.width, rest.height.saturating_sub(2));
-    match &r.loaded {
+    match loaded {
         None => {
-            put_fit(buf, list.x + 2, list.y, list.width.saturating_sub(4), "Fetching the list of reciters…", dim);
+            put_fit(buf, list.x + 2, list.y, list.width.saturating_sub(4), &format!("Fetching the list of {what}…"), dim);
         }
         Some(Err(e)) => {
             for (i, l) in wrap(&format!("Could not fetch the list: {e}"), list.width.saturating_sub(4) as usize)
@@ -70,24 +91,52 @@ fn reciters(app: &App, buf: &mut Buffer, area: Rect, r: &Reciters) -> Rect {
         }
         Some(Ok(())) => {
             let rows = list.height as usize;
-            let first = r.sel.saturating_sub(rows.saturating_sub(1));
-            for (n, item) in r.items.iter().enumerate().skip(first).take(rows) {
+            let first = sel.saturating_sub(rows.saturating_sub(1));
+            for (n, item) in items.iter().enumerate().skip(first).take(rows) {
                 let y = list.y + (n - first) as u16;
-                let selected = n == r.sel;
+                let selected = n == sel;
                 if selected {
                     chrome::fill(buf, Rect::new(list.x, y, list.width, 1), Style::new().bg(theme::POP_SEL));
                     chrome::fill(buf, Rect::new(list.x, y, 1, 1), Style::new().bg(theme::ACCENT));
                 }
-                let current = item.id == app.listen.reciter.0;
                 let style = if selected { bold(theme::BRIGHT) } else { fg(theme::TEXT) };
-                put_fit(buf, list.x + 2, y, list.width.saturating_sub(14), &item.label(), style);
-                if current {
-                    put_right(buf, Rect::new(list.x, y, list.width - 2, 1), "in use", fg(theme::TEAL));
+                // The note on the right gives way to a long label.
+                let tail = if item.current { "in use".to_string() } else { item.note.clone() };
+                let room = list.width.saturating_sub(4);
+                let label_w = width(&item.label) as u16;
+                let tail_fits = !tail.is_empty() && label_w + width(&tail) as u16 + 2 <= room;
+                let label_room = if tail_fits { room - width(&tail) as u16 - 2 } else { room };
+                put_fit(buf, list.x + 2, y, label_room, &item.label, style);
+                if tail_fits {
+                    let tail_style = if item.current { fg(theme::TEAL) } else { dim };
+                    put_right(buf, Rect::new(list.x, y, list.width - 2, 1), &tail, tail_style);
                 }
             }
         }
     }
     rect
+}
+
+fn reciters(app: &App, buf: &mut Buffer, area: Rect, r: &Reciters) -> Rect {
+    let items: Vec<Pick> = r
+        .items
+        .iter()
+        .map(|i| Pick { label: i.label(), note: String::new(), current: i.id == app.listen.reciter.0 })
+        .collect();
+    pick_list(buf, area, "Reciter", "reciters", 64, &r.loaded, &items, r.sel)
+}
+
+// ---------------------------------------------------------------------------
+// Choose a tafsir
+// ---------------------------------------------------------------------------
+
+fn tafsir_sources(app: &App, buf: &mut Buffer, area: Rect, s: &TafsirSources) -> Rect {
+    let items: Vec<Pick> = s
+        .items
+        .iter()
+        .map(|i| Pick { label: i.name.clone(), note: i.language.clone(), current: i.resource_id == app.tafsir.source.0 })
+        .collect();
+    pick_list(buf, area, "Tafsir", "tafsirs", 72, &s.loaded, &items, s.sel)
 }
 
 // ---------------------------------------------------------------------------

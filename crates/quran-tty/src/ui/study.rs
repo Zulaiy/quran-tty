@@ -102,7 +102,7 @@ fn cut_lines(mut lines: Vec<String>, max: usize) -> Vec<String> {
 }
 
 /// Font size in pixels for a multiple of the cell height.
-fn font_px(app: &App, lines: f32) -> f32 {
+pub(super) fn font_px(app: &App, lines: f32) -> f32 {
     (app.gfx().cell_px().1 as f32 * lines * app.zoom()).max(4.0)
 }
 

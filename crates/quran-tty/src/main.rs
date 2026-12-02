@@ -258,6 +258,7 @@ fn run(args: Args) -> Result<()> {
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
 
     let mut audio = quran_tty::audio::Session::new(&cli::data_dir());
+    let shelf = quran_tty::tafsir::Shelf::new(&cli::data_dir());
     // The reader's own recitation being listened to, if any.
     let mut reciting: Option<quran_tty::recite::Session> = None;
     let result = (|| -> Result<()> {
@@ -395,6 +396,26 @@ fn run(args: Args) -> Result<()> {
                         // Nothing is running: say so, so the app is not left waiting.
                         None => app.recite_event(quran_tty::recite::Event::End { mistakes: 0 }),
                     },
+                    Effect::LoadTafsir { source, at } => {
+                        let result = match shelf.cached(source, at) {
+                            Some(entry) => Ok(entry),
+                            None => {
+                                // Show "fetching" before the network call blocks.
+                                terminal.draw(|frame| app.draw(frame))?;
+                                app.flush_images(terminal.backend_mut())?;
+                                shelf.fetch(&setup::Http::new(), source, at)
+                            }
+                        };
+                        app.tafsir_loaded(source, at, result);
+                    }
+                    Effect::FetchTafsirSources => {
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        let result = setup::Http::new()
+                            .get(quran_tty::tafsir::SOURCES_URL, 4 << 20)
+                            .and_then(|json| quran_tty::tafsir::parse_sources(&json));
+                        app.tafsir_sources_loaded(result);
+                    }
                     Effect::SetGfx(kind) => {
                         app.hide_images(terminal.backend_mut())?;
                         let (graphics, sel) = gfx::select(Some(kind), &env, cell_px(probe.cell_px));

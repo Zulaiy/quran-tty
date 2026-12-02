@@ -828,7 +828,7 @@ fn key_releases_are_ignored() {
 #[test]
 fn keys_for_features_not_built_say_so() {
     let mut app = demo_app();
-    for k in ['t', '*', '[', 'H'] {
+    for k in ['*', '[', 'H'] {
         keys(&mut app, &k.to_string());
         assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
         assert_eq!(app.cur, r(1, 1));
@@ -1447,4 +1447,212 @@ fn recite_commands_start_stop_and_test() {
     enter(&mut app);
     assert!(is_error(&app));
     assert_eq!(message(&app), "try :recite or :recite test");
+}
+
+// -- tafsir ---------------------------------------------------------------------
+
+use crate::persist::Saved;
+use crate::tafsir::{Block, Entry, Source};
+
+fn entry(covers: &[(u16, u16)], paragraphs: usize) -> Entry {
+    Entry {
+        covers: covers.iter().map(|&(s, a)| r(s, a)).collect(),
+        blocks: (0..paragraphs).map(|i| Block::Text(format!("paragraph {i}"))).collect(),
+    }
+}
+
+/// `t` pressed on 1:1 and the default tafsir's text delivered.
+fn tafsir_app(paragraphs: usize) -> App {
+    let mut app = demo_app();
+    keys(&mut app, "t");
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(1, 1) }]);
+    app.tafsir_loaded(169, r(1, 1), Ok(entry(&[(1, 1)], paragraphs)));
+    // What drawing would have measured.
+    app.tafsir.view_rows = 10;
+    app.tafsir.max_scroll = 40;
+    app
+}
+
+#[test]
+fn t_opens_the_tafsir_of_the_selected_ayah() {
+    let mut app = demo_app();
+    keys(&mut app, "jjt");
+    assert_eq!(app.mode, Mode::Tafsir);
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(1, 3) }]);
+    assert_eq!(app.tafsir.source, (169, "Ibn Kathir (Abridged)".to_string()));
+    app.tafsir_loaded(169, r(1, 3), Ok(entry(&[(1, 3)], 2)));
+    assert_eq!(app.tafsir.entry().unwrap().blocks.len(), 2);
+    assert_eq!(app.title(), "quran-tty — Al-Fātiḥah 1:3 · tafsir");
+
+    // esc and t both go back to where the reader was.
+    keys(&mut app, "t");
+    assert_eq!(app.mode, Mode::Reader);
+    keys(&mut app, "vt");
+    assert_eq!(app.mode, Mode::Tafsir);
+    // The same ayah again: the text is still there, nothing is fetched.
+    assert!(app.take_effects().is_empty());
+    assert!(app.tafsir.entry().is_some());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Study);
+}
+
+#[test]
+fn an_answer_for_another_ayah_or_tafsir_is_ignored() {
+    let mut app = demo_app();
+    keys(&mut app, "t");
+    app.tafsir_loaded(169, r(1, 2), Ok(entry(&[(1, 2)], 1)));
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+    app.tafsir_loaded(16, r(1, 1), Ok(entry(&[(1, 1)], 1)));
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+    app.tafsir_loaded(169, r(1, 1), Err(anyhow::anyhow!("no network")));
+    assert_eq!(app.tafsir.status, TafsirStatus::Failed("no network".into()));
+    // A late second answer does not replace the first.
+    app.tafsir_loaded(169, r(1, 1), Ok(entry(&[(1, 1)], 1)));
+    assert!(matches!(app.tafsir.status, TafsirStatus::Failed(_)));
+    // R asks again.
+    app.take_effects();
+    keys(&mut app, "R");
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(1, 1) }]);
+}
+
+#[test]
+fn tafsir_scrolls_within_its_text() {
+    let mut app = tafsir_app(30);
+    keys(&mut app, "jjj");
+    assert_eq!(app.tafsir.scroll, 3);
+    keys(&mut app, "k");
+    assert_eq!(app.tafsir.scroll, 2);
+    // A page is the rows in view less two, for continuity.
+    keys(&mut app, "f");
+    assert_eq!(app.tafsir.scroll, 10);
+    keys(&mut app, "b");
+    assert_eq!(app.tafsir.scroll, 2);
+    ctrl(&mut app, 'd');
+    assert_eq!(app.tafsir.scroll, 6);
+    ctrl(&mut app, 'u');
+    assert_eq!(app.tafsir.scroll, 2);
+    keys(&mut app, "G");
+    assert_eq!(app.tafsir.scroll, 40);
+    keys(&mut app, "jf");
+    assert_eq!(app.tafsir.scroll, 40, "never past the end");
+    keys(&mut app, "g");
+    assert_eq!(app.tafsir.scroll, 0);
+    keys(&mut app, "kb");
+    assert_eq!(app.tafsir.scroll, 0, "never before the start");
+    // The ayah did not move through any of this.
+    assert_eq!(app.cur, r(1, 1));
+    assert!(app.take_effects().is_empty());
+}
+
+#[test]
+fn moving_to_another_ayah_loads_its_tafsir() {
+    let mut app = tafsir_app(30);
+    keys(&mut app, "jjJ");
+    assert_eq!(app.cur, r(1, 2));
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(1, 2) }]);
+    assert_eq!((app.tafsir.status.clone(), app.tafsir.scroll), (TafsirStatus::Loading, 0));
+    // An entry that covers several ayahs.
+    app.tafsir_loaded(169, r(1, 2), Ok(entry(&[(1, 2), (1, 3), (1, 4)], 30)));
+    app.tafsir.max_scroll = 40;
+    keys(&mut app, "jjjjJ");
+    // Inside the group: the same text, at the same place, nothing fetched.
+    assert_eq!((app.cur, app.tafsir.at, app.tafsir.scroll), (r(1, 3), r(1, 3), 4));
+    assert!(app.take_effects().is_empty());
+    keys(&mut app, "K");
+    assert_eq!((app.cur, app.tafsir.scroll), (r(1, 2), 4));
+    assert!(app.take_effects().is_empty());
+    // Out of the group: a new entry.
+    keys(&mut app, "K");
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(1, 1) }]);
+    // A jump from the palette is followed too.
+    app.tafsir_loaded(169, r(1, 1), Ok(entry(&[(1, 1)], 1)));
+    keys(&mut app, ":2:3");
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Tafsir);
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 169, at: r(2, 3) }]);
+}
+
+#[test]
+fn choosing_another_tafsir_reloads_and_is_saved() {
+    let mut app = tafsir_app(3);
+    keys(&mut app, "s");
+    assert!(matches!(app.overlay, Overlay::TafsirSources(_)));
+    assert_eq!(app.take_effects(), vec![Effect::FetchTafsirSources]);
+    let source = |id, name: &str, language: &str| Source {
+        resource_id: id,
+        name: name.into(),
+        author: String::new(),
+        language: language.into(),
+    };
+    app.tafsir_sources_loaded(Ok(vec![
+        source(16, "Tafsir Muyassar", "arabic"),
+        source(169, "Ibn Kathir (Abridged)", "english"),
+        source(168, "Ma'arif al-Qur'an", "english"),
+    ]));
+    // The one in use is selected.
+    let Overlay::TafsirSources(s) = &app.overlay else { panic!() };
+    assert_eq!(s.sel, 1);
+    keys(&mut app, "jjjj");
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.tafsir.source, (168, "Ma'arif al-Qur'an".to_string()));
+    assert_eq!(app.take_effects(), vec![Effect::Save, Effect::LoadTafsir { source: 168, at: r(1, 1) }]);
+    assert_eq!(message(&app), "tafsir: Ma'arif al-Qur'an");
+    assert_eq!(app.saved().tafsir, Some((168, "Ma'arif al-Qur'an".to_string())));
+    // An answer from the tafsir left behind is not shown.
+    app.tafsir_loaded(169, r(1, 1), Ok(entry(&[(1, 1)], 9)));
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+
+    // From the reader, `:tafsir` chooses and then opens it.
+    let mut app = demo_app();
+    keys(&mut app, ":tafsir");
+    enter(&mut app);
+    assert_eq!(app.take_effects(), vec![Effect::FetchTafsirSources]);
+    app.tafsir_sources_loaded(Ok(vec![source(16, "Tafsir Muyassar", "arabic")]));
+    enter(&mut app);
+    assert_eq!(app.mode, Mode::Tafsir);
+    assert_eq!(app.take_effects(), vec![Effect::Save, Effect::LoadTafsir { source: 16, at: r(1, 1) }]);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Reader);
+
+    // The list failing leaves the choice as it was; esc closes.
+    keys(&mut app, ":tafsir");
+    enter(&mut app);
+    app.tafsir_sources_loaded(Err(anyhow::anyhow!("offline")));
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::TafsirSources(_)));
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.tafsir.source.0, 16);
+}
+
+#[test]
+fn the_saved_tafsir_is_restored() {
+    let saved = Saved { tafsir: Some((16, "Tafsir Muyassar".to_string())), ..Saved::default() };
+    let mut app = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved, ..Default::default() },
+    )
+    .unwrap();
+    keys(&mut app, "t");
+    assert_eq!(app.take_effects(), vec![Effect::LoadTafsir { source: 16, at: r(1, 1) }]);
+}
+
+#[test]
+fn other_keys_still_work_while_reading_tafsir() {
+    let mut app = tafsir_app(3);
+    keys(&mut app, "?");
+    assert!(matches!(app.overlay, Overlay::Help(_)));
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Tafsir);
+    // Playing the ayah, and copying it.
+    keys(&mut app, " ");
+    assert!(app.take_effects().iter().any(|e| matches!(e, Effect::PlayAyah { .. })));
+    // Other views can be reached, and tafsir remembers where to return.
+    keys(&mut app, "T");
+    assert_eq!(app.mode, Mode::Compare);
 }

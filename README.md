@@ -76,6 +76,7 @@ qtty --demo          built-in demo data, no downloads needed
 | `:reciter` | choose a reciter |
 | `r` | recite yourself: quran-tty finds where you are and follows (see below) |
 | `:recite test` | test your memory from the selected ayah |
+| `t` | tafsir of the selected ayah (see below) |
 | `m` `'` | mark an ayah / jump to a mark |
 | `y` | copy the reference |
 | `c` | cream / night page |
@@ -128,6 +129,20 @@ QURAN_TTY_MIC_COMMAND="ffmpeg -loglevel quiet -re -i recitation.wav -ac 1 -ar 16
 Playing a recitation and listening to yours take turns: starting one stops
 the other.
 
+## Tafsir
+
+Press `t` on an ayah to read a commentary on it. The ayah stays at the top;
+`j`/`k` scroll the text, `f`/`b` a page at a time, `J`/`K` move to the next
+or previous ayah, `esc` goes back. `s` (or `:tafsir`) chooses which tafsir:
+the list covers Arabic, English, Urdu, Bengali, Russian and Kurdish works,
+starting with Ibn Kathir (abridged, English).
+
+Nothing is bundled. The text for an ayah is fetched from the quran.com API
+the first time you open it and kept under `data/tafsir/`, so it is there
+offline afterwards. Paragraphs in Arabic script, whether quotations in an
+English tafsir or a whole Arabic one, are drawn by quran-tty like the ayahs
+are, since terminals do not join Arabic letters reliably.
+
 ## What is inside
 
 | Crate | Job |
@@ -163,6 +178,9 @@ the original sources to your machine:
   quran.com API when you add one (`T`, then `a`), into `data/user.db` on your
   machine. Their licences vary; check a translation's own terms before
   sharing it.
+- Tafsir: fetched from the quran.com API when you read it, to your machine.
+  The works belong to their authors and publishers; check a tafsir's own
+  terms before sharing its text.
 - Recitation recognition: Tilawa (`@tilawa/core`, MIT) and its model
   (weights CC BY 4.0), installed by `qtty setup recite` from npm and
   tilawa.dev; `crates/quran-tty/assets/recite/helper.mjs` is the small script quran-tty

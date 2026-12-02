@@ -437,7 +437,7 @@ fn palette_empty_states_and_commands() {
     let buf = render(&mut app, 160, 45);
     dump("palette-empty", &buf);
     let r = rows(&buf);
-    assert_has(&r, "26 matches");
+    assert_has(&r, "27 matches");
     assert_has(&r, "SURAHS");
     assert_has(&r, "Yūsuf");
     assert_has(&r, "COMMANDS");
@@ -496,7 +496,7 @@ fn help_at_all_sizes() {
             assert_has(&rows, "vim-style · the same keys mean the same thing on every screen");
             assert_has(&rows, "dimmed keys are not in this build yet");
             // Keys that are not built are dimmed, the others are not.
-            let (sx, sy) = find(&buf, "tafsir").unwrap();
+            let (sx, sy) = find(&buf, "ayahs sharing this root").unwrap();
             assert_eq!(buf[(sx, sy)].fg, theme::DIMMER);
             let (rx, ry) = find(&buf, "mark this ayah").unwrap();
             assert_eq!(buf[(rx, ry)].fg, theme::TEXT);
@@ -1304,4 +1304,184 @@ fn mistakes_are_marked_on_the_page() {
     });
     render(&mut app, 160, 45);
     assert_eq!(base(&app).key, plain.key);
+}
+
+// -- tafsir ---------------------------------------------------------------------
+
+use crate::app::TafsirStatus;
+use crate::tafsir::{Block, Entry, Source};
+
+fn tafsir_entry() -> Entry {
+    let mut blocks = vec![
+        Block::Heading("The first heading".into()),
+        Block::Text("An opening paragraph that says what the ayah is about, long enough to wrap on a narrow screen.".into()),
+        Block::Arabic("بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ".into()),
+        Block::Text("(In the Name of Allah) is how it begins.".into()),
+        Block::Heading("A later heading".into()),
+    ];
+    blocks.extend((0..60).map(|i| Block::Text(format!("Numbered paragraph {i}."))));
+    blocks.push(Block::Text("The very last paragraph.".into()));
+    Entry { covers: vec![AyahRef::new(1, 5), AyahRef::new(1, 6)], blocks }
+}
+
+fn tafsir_app(gfx: Box<dyn Graphics>) -> App {
+    let mut app = reader_app(gfx);
+    keys(&mut app, "t");
+    app.take_effects();
+    app
+}
+
+#[test]
+fn tafsir_says_what_it_is_waiting_for_or_missing() {
+    for (w, h) in SIZES {
+        let mut app = tafsir_app(Box::new(HalfBlocks::new(None)));
+        let buf = render(&mut app, w, h);
+        dump("tafsir-loading", &buf);
+        let r = rows(&buf);
+        assert!(status_row(&r).starts_with(" TAFSIR "), "{:?}", status_row(&r));
+        assert_eq!(buf[(1, h - 1)].bg, theme::CHIP_TAFSIR);
+        assert_has(&r, "Ibn Kathir (Abridged)");
+        assert_has(&r, "Fetching Ibn Kathir (Abridged) for 1:5…");
+
+        app.tafsir_loaded(169, AyahRef::new(1, 5), Err(anyhow::anyhow!("no route to host")));
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "no route to host");
+        assert_has(&r, "R tries again");
+
+        keys(&mut app, "R");
+        app.take_effects();
+        app.tafsir_loaded(169, AyahRef::new(1, 5), Ok(Entry { covers: vec![AyahRef::new(1, 5)], blocks: vec![] }));
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "Ibn Kathir (Abridged) has nothing for 1:5.");
+    }
+}
+
+#[test]
+fn tafsir_text_scrolls_from_top_to_end() {
+    for (w, h) in SIZES {
+        let mut app = tafsir_app(Box::new(HalfBlocks::new(None)));
+        app.tafsir_loaded(169, AyahRef::new(1, 5), Ok(tafsir_entry()));
+        let buf = render(&mut app, w, h);
+        dump("tafsir", &buf);
+        let r = rows(&buf);
+        assert_has(&r, "The first heading");
+        assert_styled(&buf, "The first heading", theme::ACCENT, theme::BG);
+        assert_has(&r, "An opening paragraph");
+        assert!(!has(&r, "The very last paragraph."));
+        // The narrow status bar has no room for the place in the text.
+        let wide = w >= 110;
+        assert!(!wide || status_row(&r).contains("Ibn Kathir (Abridged) · top"), "{:?}", status_row(&r));
+        assert!(app.tafsir.max_scroll > 0 && app.tafsir.view_rows > 0);
+        if wide {
+            // The side panel: which ayahs the text covers, and the meaning.
+            assert_has(&r, "1:5–6 together");
+            assert_has(&r, "TRANSLATION");
+        }
+
+        keys(&mut app, "f");
+        let r = rows(&render(&mut app, w, h));
+        assert!(!has(&r, "The first heading"), "a page down moves past the start");
+        assert!(!wide || status_row(&r).contains('%'), "{:?}", status_row(&r));
+
+        keys(&mut app, "G");
+        let buf = render(&mut app, w, h);
+        let r = rows(&buf);
+        assert_has(&r, "The very last paragraph.");
+        assert!(!wide || status_row(&r).contains("· end"), "{:?}", status_row(&r));
+        // The last line sits on the last row of the text area: no overscroll.
+        let (_, y) = find(&buf, "The very last paragraph.").unwrap();
+        let body_bottom = h - 1 - u16::from(h >= 4) - u16::from(h >= 8);
+        assert_eq!(y, body_bottom - 1);
+
+        // Drawing clamps a scroll left over from a taller text.
+        app.tafsir.scroll = u16::MAX;
+        render(&mut app, w, h);
+        assert_eq!(app.tafsir.scroll, app.tafsir.max_scroll);
+    }
+}
+
+#[test]
+fn arabic_paragraphs_are_pictures_that_move_with_the_text() {
+    let (rec, _ops) = Recorder::new((10, 20));
+    let mut app = tafsir_app(Box::new(rec));
+    app.tafsir_loaded(169, AyahRef::new(1, 5), Ok(tafsir_entry()));
+    let buf = render(&mut app, 160, 45);
+    let block = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::TAFSIR_BLOCK + 2).cloned();
+    let first = block(&app).expect("the Arabic paragraph is an image");
+    assert!(app.image_requests().iter().any(|r| r.slot == slots::TAFSIR_AYAH), "so is the ayah");
+    // As wide as the text column, a whole number of rows tall.
+    assert_eq!(first.bitmap.width, first.area.width as u32 * 10);
+    assert_eq!(first.bitmap.height, first.area.height as u32 * 20);
+    // Its rows are left blank for the picture, between the paragraphs.
+    let r = rows(&buf);
+    let (_, above) = find(&buf, "An opening paragraph").unwrap();
+    let (_, below) = find(&buf, "(In the Name of Allah)").unwrap();
+    assert!(above < first.area.y && first.area.bottom() <= below, "{above} {:?} {below}", first.area);
+    assert!(r[first.area.y as usize].trim_matches(|c: char| c == ' ' || c == '│').chars().all(|c| !c.is_alphabetic() || c == 'T'), "{}", r[first.area.y as usize]);
+
+    // One row down: the same pixels, one row higher.
+    keys(&mut app, "j");
+    render(&mut app, 160, 45);
+    let moved = block(&app).unwrap();
+    assert_eq!((moved.key, moved.area.y, moved.area.height), (first.key, first.area.y - 1, first.area.height));
+
+    // Scrolled until it is cut by the top edge: fewer rows, other pixels.
+    let cut_at = first.area.y - app.image_requests().iter().find(|r| r.slot == slots::TAFSIR_AYAH).unwrap().area.bottom();
+    for _ in 0..cut_at {
+        keys(&mut app, "j");
+    }
+    render(&mut app, 160, 45);
+    if let Some(cut) = block(&app) {
+        assert!(cut.area.height < first.area.height);
+        assert_ne!(cut.key, first.key);
+        assert_eq!(cut.bitmap.height, cut.area.height as u32 * 20);
+    }
+    // Far below, it is gone.
+    keys(&mut app, "G");
+    render(&mut app, 160, 45);
+    assert!(block(&app).is_none());
+}
+
+#[test]
+fn text_mode_leaves_arabic_paragraphs_to_the_terminal() {
+    let mut app = tafsir_app(Box::new(NoGraphics::new(None)));
+    app.tafsir_loaded(169, AyahRef::new(1, 5), Ok(tafsir_entry()));
+    let buf = render(&mut app, 110, 32);
+    let r = rows(&buf);
+    assert!(app.image_requests().is_empty());
+    assert_has(&r, "الرَّحِيمِ");
+    assert_has(&r, "(In the Name of Allah)");
+}
+
+#[test]
+fn the_tafsir_chooser_lists_languages() {
+    let mut app = tafsir_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "s");
+    let r = rows(&render(&mut app, 110, 32));
+    assert_has(&r, "Fetching the list of tafsirs…");
+    let source = |id, name: &str, language: &str| Source {
+        resource_id: id,
+        name: name.into(),
+        author: String::new(),
+        language: language.into(),
+    };
+    app.tafsir_sources_loaded(Ok(vec![
+        source(16, "Tafsir Muyassar", "arabic"),
+        source(169, "Ibn Kathir (Abridged)", "english"),
+    ]));
+    let buf = render(&mut app, 110, 32);
+    let r = rows(&buf);
+    for landmark in ["Tafsir", "Tafsir Muyassar", "arabic", "Ibn Kathir (Abridged)", "in use", "↵ choose"] {
+        assert_has(&r, landmark);
+    }
+    // Too small for the list: one line says so.
+    let r = rows(&render(&mut app, 20, 5));
+    assert!(r.iter().any(|l| l.contains("tafsirs: the window")), "{r:?}");
+    // The reciters popup still reads as before.
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, ":reciter");
+    key(&mut app, KeyCode::Enter);
+    let r = rows(&render(&mut app, 110, 32));
+    assert_has(&r, "Fetching the list of reciters…");
+    assert_eq!(app.tafsir.status, TafsirStatus::Loading);
 }
