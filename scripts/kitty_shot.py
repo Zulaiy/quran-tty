@@ -10,6 +10,15 @@ pasted where it was placed. `<shot>` in the key script writes the picture
 (numbered when used more than once); `<enter>`, `<esc>`, `<tab>` and `<wait>`
 are understood. The program should be told to quit at the end.
 
+The pretend terminal also answers tq's startup questions (graphics support,
+cell size, device attributes) the way a real one would. Set SHOT_TERMINAL to
+choose how it behaves:
+
+    kitty   (default) answers the graphics query; TERM=xterm-kitty
+    plain   answers device attributes and sizes only; TERM=xterm-256color
+    wsl     like kitty, but with a TERM that gives nothing away, as inside WSL
+    silent  answers nothing at all; TERM=xterm-256color
+
 This is a decoder written from the protocol spec, not a real terminal: it
 proves that what tq emits decodes to the intended pixels in the intended
 cells. Needs `pyte` and `Pillow`.
@@ -41,11 +50,13 @@ APC = re.compile(rb"\x1b_G(.*?)\x1b\\", re.S)
 class Terminal:
     """Text screen plus the kitty images placed on it."""
 
-    def __init__(self, cols, rows):
+    def __init__(self, cols, rows, mode="kitty", reply=lambda data: None):
         self.cols, self.rows = cols, rows
+        self.mode, self.reply = mode, reply
         self.screen = pyte.Screen(cols, rows)
         self.stream = pyte.ByteStream(self.screen)
-        self.images = {}  # id -> (col, row, cols, rows, PIL image)
+        self.store = {}  # id -> PIL image (uploaded, maybe not shown)
+        self.images = {}  # id -> (col, row, cols, rows, z, PIL image): placements
         self.pending = None  # (keys, [payload chunks]) while a chunked upload runs
         self.log = []
 
@@ -61,6 +72,16 @@ class Terminal:
         if b"\x1b[2J" in data:
             # "The clear screen escape code should also clear all images."
             self.images.clear()
+        if self.mode != "silent":
+            # Answer in the order asked, as a terminal does.
+            for q in re.findall(rb"\x1b\[(?:16t|14t|c)", data):
+                if q == b"\x1b[16t":
+                    self.reply(b"\x1b[6;%d;%dt" % (CH, CW))
+                elif q == b"\x1b[14t":
+                    self.reply(b"\x1b[4;%d;%dt" % (self.rows * CH, self.cols * CW))
+                else:
+                    self.reply(b"\x1b[?62;c")
+                self.log.append(f"answered {q[1:].decode()}")
         self.stream.feed(data)
 
     def graphics(self, body):
@@ -78,25 +99,47 @@ class Terminal:
         self.pending = None
         data = base64.b64decode(b"".join(chunks)) if any(chunks) else b""
         action = first.get("a", "t")
-        if action == "d":
+        if action == "q":
+            if self.mode in ("kitty", "wsl"):
+                extra = ",e=T,U=1" if "e" in first else ""
+                self.reply(f"\x1b_Gi={first['i']}{extra};OK\x1b\\".encode())
+                self.log.append(f"answered graphics query i={first['i']}")
+        elif action == "d":
             what = first.get("d", "a")
             if what in "iI":
                 self.images.pop(int(first["i"]), None)
+                if what == "I":
+                    self.store.pop(int(first["i"]), None)
             elif what in "aA":
                 self.images.clear()
-            self.log.append(f"delete {first}")
-        elif action == "T":
+            self.log.append(f"delete {what} i={first.get('i')}")
+        elif action in ("t", "T"):
             if first.get("o") == "z":
                 data = zlib.decompress(data)
             assert first.get("f", "32") == "32", first
             w, h = int(first["s"]), int(first["v"])
             assert len(data) == w * h * 4, f"{w}x{h} needs {w*h*4} bytes, got {len(data)}"
-            img = Image.frombytes("RGBA", (w, h), data)
-            col, row = self.screen.cursor.x, self.screen.cursor.y
-            self.images[int(first["i"])] = (col, row, int(first.get("c", 0)), int(first.get("r", 0)), img)
-            self.log.append(f"image id={first['i']} {w}x{h}px at col {col} row {row}, {first.get('c')}x{first.get('r')} cells")
+            ident = int(first["i"])
+            # New data for an id replaces the image and removes its placements.
+            self.images.pop(ident, None)
+            self.store[ident] = Image.frombytes("RGBA", (w, h), data)
+            self.log.append(f"upload id={ident} {w}x{h}px, {sum(map(len, chunks))} bytes on the wire")
+            if action == "T":
+                self.place(first)
+        elif action == "p":
+            self.place(first)
         else:
             self.log.append(f"other {first}")
+
+    def place(self, keys):
+        ident = int(keys["i"])
+        if ident not in self.store:
+            self.log.append(f"place of unknown id={ident} IGNORED")
+            return
+        col, row = self.screen.cursor.x, self.screen.cursor.y
+        c, r, z = int(keys.get("c", 0)), int(keys.get("r", 0)), int(keys.get("z", 0))
+        self.images[ident] = (col, row, c, r, z, self.store[ident])
+        self.log.append(f"place id={ident} at col {col} row {row}, {c}x{r} cells, z={z}")
 
     def picture(self):
         img = Image.new("RGB", (self.cols * CW, self.rows * CH), BG)
@@ -120,7 +163,9 @@ class Terminal:
                     d.rectangle([x * CW, y * CH, (x + 1) * CW - 1, (y + 1) * CH - 1], fill=bg)
                 if ch.data.strip():
                     d.text((x * CW, y * CH + 1), ch.data, font=fonts[bool(ch.bold)], fill=fg)
-        for col, row, c, r, pic in self.images.values():
+        # Lower z first; equal z by image id ("the image with the lower id is
+        # considered to have the lower z-index").
+        for _, (col, row, c, r, _z, pic) in sorted(self.images.items(), key=lambda kv: (kv[1][4], kv[0])):
             box = (c * CW, r * CH) if c and r else pic.size
             # Both c and r given: fit inside the box keeping the aspect ratio.
             scale = min(box[0] / pic.width, box[1] / pic.height)
@@ -136,13 +181,20 @@ def main():
     cols, rows = map(int, size.split("x"))
     config = tempfile.mkdtemp(prefix="tq-shot-")
     pid, fd = pty.fork()
+    mode = os.environ.get("SHOT_TERMINAL", "kitty")
     if pid == 0:
-        env = dict(os.environ, TERM="xterm-kitty", COLORTERM="truecolor", TQ_CONFIG_DIR=config)
-        env.pop("TMUX", None)
+        term_name = "xterm-kitty" if mode == "kitty" else "xterm-256color"
+        env = dict(os.environ, TERM=term_name, COLORTERM="truecolor", TQ_CONFIG_DIR=config)
+        for name in ("TMUX", "KITTY_WINDOW_ID", "TERM_PROGRAM", "WEZTERM_EXECUTABLE", "WEZTERM_PANE"):
+            env.pop(name, None)
         os.execvpe(binary, [binary] + args, env)
-    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, cols * CW, rows * CH))
-    term = Terminal(cols, rows)
+    # Inside WSL the pixel size is often not reported; leave it at zero there
+    # so the cell size has to come from the terminal's own answer.
+    px = (0, 0) if mode == "wsl" else (cols * CW, rows * CH)
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, *px))
+    term = Terminal(cols, rows, mode, lambda data: os.write(fd, data))
     total = 0
+    marks = [0]
 
     def pump(seconds):
         nonlocal total
@@ -180,7 +232,8 @@ def main():
             shots += 1
             name = out if shots == 1 else out.replace(".png", f"-{shots}.png")
             term.picture().save(name)
-            print(f"wrote {name}")
+            print(f"wrote {name}  ({total - marks[-1]} bytes from tq since the last shot)")
+            marks.append(total)
             for line in term.log:
                 print("  ", line)
             term.log.clear()

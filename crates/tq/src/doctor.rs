@@ -1,15 +1,15 @@
 //! `tq doctor`: what tq can find out about the terminal and its data.
 //!
-//! Only checks that are really performed are reported. In particular the
-//! kitty graphics query (`a=q`), transfer mode and Unicode placeholders from
-//! the Doctor mockup are not here: they belong to the kitty backend and
-//! appear once it is wired in.
+//! Only checks that are really performed are reported: the kitty graphics
+//! query appears with what the terminal actually answered, and the mockup's
+//! transfer-mode and audio lines are absent because nothing checks them.
 
 use std::path::Path;
 
 use tq_core::QuranStore;
 
 use crate::gfx::{GfxKind, Selection, TermEnv};
+use crate::probe::Probe;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
@@ -40,6 +40,8 @@ pub struct Facts<'a> {
     /// Cell size in pixels, if the terminal reported one.
     pub cell_px: Option<(u16, u16)>,
     pub stdout_is_tty: bool,
+    /// What the terminal answered when asked directly.
+    pub probe: Probe,
     pub selection: &'a Selection,
     pub store: &'a dyn QuranStore,
     /// The store is the built-in demo, not real data.
@@ -89,6 +91,16 @@ pub fn run(f: &Facts) -> Vec<Check> {
         check(Mark::Warn, "tmux", "running (images need passthrough)")
     } else {
         check(Mark::No, "tmux", "not running")
+    });
+
+    out.push(match (f.probe.kitty, f.probe.answered) {
+        (Some(true), _) if f.probe.placeholders => {
+            check(Mark::Ok, "graphics query", "kitty protocol answered (a=q), with Unicode placeholders")
+        }
+        (Some(true), _) => check(Mark::Ok, "graphics query", "kitty protocol answered (a=q)"),
+        (Some(false), _) => check(Mark::No, "graphics query", "the terminal answered, but not for kitty graphics"),
+        (None, true) => check(Mark::Warn, "graphics query", "no graphics answer through tmux (is allow-passthrough on?)"),
+        (None, false) => check(Mark::No, "graphics query", "no answer; going by the environment"),
     });
 
     let s = f.selection;
@@ -157,6 +169,7 @@ mod tests {
             env: &env,
             size: Some((160, 45)),
             cell_px: None,
+            probe: Probe::default(),
             stdout_is_tty: true,
             selection: &selection,
             store: &store,
@@ -167,7 +180,7 @@ mod tests {
         };
         let checks = run(&facts);
         let keys: Vec<&str> = checks.iter().map(|c| c.key.as_str()).collect();
-        assert_eq!(keys, vec!["terminal", "size", "cell size", "colour", "tmux", "graphics", "mushaf data"]);
+        assert_eq!(keys, vec!["terminal", "size", "cell size", "colour", "tmux", "graphics query", "graphics", "mushaf data"]);
         let by = |k: &str| checks.iter().find(|c| c.key == k).unwrap();
         assert_eq!(by("size").value, "160 × 45 cells (three panes)");
         assert_eq!(by("cell size").mark, Mark::No);
@@ -194,6 +207,7 @@ mod tests {
             env: &env,
             size: None,
             cell_px: Some((10, 22)),
+            probe: Probe::default(),
             stdout_is_tty: false,
             selection: &selection,
             store: &store,

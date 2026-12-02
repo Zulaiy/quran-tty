@@ -21,6 +21,7 @@ use tq::cli::{self, Action, Args};
 use tq::demo::{DemoRenderer, DemoStore};
 use tq::doctor::{self, Check};
 use tq::gfx::{self, Selection, TermEnv};
+use tq::probe::{self, Probe};
 use tq::{persist, text};
 
 /// The data layer and the renderer the app runs on.
@@ -73,17 +74,20 @@ fn open_backends(args: &Args) -> Result<Backends> {
 
 /// Cell size in device pixels, when the terminal reports its pixel size.
 /// (Not implemented by crossterm on Windows; that is an `Err`, so `None`.)
-fn cell_px() -> Option<(u16, u16)> {
-    // `TQ_CELL_PX=WxH` overrides the terminal's answer, for terminals that
-    // do not report their pixel size (crossterm cannot ask on Windows).
+///
+/// In order: the `TQ_CELL_PX=WxH` override, the window size the system
+/// reports, then `probed`, the terminal's own answer at startup.
+fn cell_px(probed: Option<(u16, u16)>) -> Option<(u16, u16)> {
     if let Some(px) = std::env::var("TQ_CELL_PX").ok().and_then(|v| parse_cell_px(&v)) {
         return Some(px);
     }
-    let ws = terminal::window_size().ok()?;
-    if ws.width == 0 || ws.height == 0 || ws.columns == 0 || ws.rows == 0 {
-        return None;
-    }
-    Some((ws.width / ws.columns, ws.height / ws.rows)).filter(|(w, h)| *w > 0 && *h > 0)
+    let reported = terminal::window_size().ok().and_then(|ws| {
+        if ws.width == 0 || ws.height == 0 || ws.columns == 0 || ws.rows == 0 {
+            return None;
+        }
+        Some((ws.width / ws.columns, ws.height / ws.rows)).filter(|(w, h)| *w > 0 && *h > 0)
+    });
+    reported.or(probed)
 }
 
 fn parse_cell_px(v: &str) -> Option<(u16, u16)> {
@@ -100,6 +104,7 @@ fn state_path(demo: bool) -> Option<PathBuf> {
 #[allow(clippy::too_many_arguments)]
 fn doctor_report(
     env: &TermEnv,
+    probe: Probe,
     selection: &Selection,
     store: &dyn QuranStore,
     demo: bool,
@@ -111,8 +116,9 @@ fn doctor_report(
     doctor::run(&doctor::Facts {
         env,
         size: if tty { terminal::size().ok() } else { None },
-        cell_px: if tty { cell_px() } else { None },
+        cell_px: if tty { cell_px(probe.cell_px) } else { None },
         stdout_is_tty: tty,
+        probe,
         selection,
         store,
         demo,
@@ -150,14 +156,18 @@ fn restore_terminal() {
 
 fn run(args: Args) -> Result<()> {
     let backends = open_backends(&args)?;
-    let env = TermEnv::from_env();
-    let cell = if io::stdout().is_terminal() { cell_px() } else { None };
+    let mut env = TermEnv::from_env();
+    // Ask the terminal itself; its answer outranks the environment.
+    let probe = probe::run(env.tmux, Duration::from_millis(400));
+    env.kitty_query = probe.kitty;
+    let cell = if io::stdout().is_terminal() { cell_px(probe.cell_px) } else { None };
     let (graphics, mut selection) = gfx::select(args.gfx, &env, cell);
     let state = state_path(backends.demo);
 
     if args.action == Action::Doctor {
         let checks = doctor_report(
             &env,
+            probe,
             &selection,
             backends.store.as_ref(),
             backends.demo,
@@ -182,7 +192,7 @@ fn run(args: Args) -> Result<()> {
         AppOptions { start: args.start, saved, theme: args.theme, notice: note.clone() },
     )?;
     app.doctor =
-        doctor_report(&env, &selection, app.store(), demo, note.as_deref(), database.as_ref(), state.as_ref());
+        doctor_report(&env, probe, &selection, app.store(), demo, note.as_deref(), database.as_ref(), state.as_ref());
 
     // Put the terminal back even if something panics.
     let hook = std::panic::take_hook();
@@ -217,7 +227,7 @@ fn run(args: Args) -> Result<()> {
             let mut next = Some(event::read()?);
             while let Some(ev) = next.take() {
                 if let Event::Resize(..) = ev {
-                    if let Some(px) = cell_px() {
+                    if let Some(px) = cell_px(probe.cell_px) {
                         app.set_cell_px(px);
                     }
                 }
@@ -247,12 +257,13 @@ fn run(args: Args) -> Result<()> {
                     }
                     Effect::SetGfx(kind) => {
                         app.hide_images(terminal.backend_mut())?;
-                        let (graphics, sel) = gfx::select(Some(kind), &env, cell_px());
+                        let (graphics, sel) = gfx::select(Some(kind), &env, cell_px(probe.cell_px));
                         selection = sel;
                         app.set_gfx(graphics);
                         terminal.clear()?;
                         app.doctor = doctor_report(
                             &env,
+                            probe,
                             &selection,
                             app.store(),
                             demo,

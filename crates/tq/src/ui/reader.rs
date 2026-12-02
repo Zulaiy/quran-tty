@@ -4,10 +4,10 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use tq_core::{LineKind, Result, WordKind};
+use tq_core::{LineKind, Result, Rgba, WordKind};
 
 use super::chrome::{self, bold, fg, italic, put, put_fit, put_right, put_segs, Status};
-use super::image::{line_window, page_image, place_fitted, place_window, viewport_top};
+use super::image::{line_window, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer};
 use super::{gfx_label, slots, Chrome, PAGE_ASPECT};
 use crate::app::palette::revelation_name;
 use crate::app::App;
@@ -388,33 +388,50 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
     let x = area.x + (area.width - cols) / 2;
     let paper = app.theme.core().paper;
 
+    // Overlay backends get the page as two stacked images, so that moving
+    // the highlight re-sends only the bottom one. Cell backends get one.
+    let layers: &[(u32, Option<PageLayer>, Rgba)] = if app.gfx().paint_mode() == Paint::Overlay {
+        &[(slots::PAGE, Some(PageLayer::Base), paper), (slots::PAGE_INK, Some(PageLayer::Ink), Rgba::TRANSPARENT)]
+    } else {
+        &[(slots::PAGE, None, paper)]
+    };
+    let cur = app.cur;
+    let page = app.page;
+    let layer_image = |app: &mut App, layer: Option<PageLayer>, h: u32| match layer {
+        Some(l) => page_layer(app, l, page, w_px, h, !band, Some(cur)),
+        None => page_image(app, page, w_px, h, !band, Some(cur)),
+    };
+
     if full_h <= area.height as u32 * ch + ch / 2 {
         // The whole page, to the nearest row.
         let rows = (((full_h + ch / 2) / ch) as u16).clamp(1, area.height);
         let y = if band { area.y } else { area.y + (area.height - rows) / 2 };
         let rect = Rect::new(x, y, cols, rows);
-        let (img, key) = page_image(app, app.page, w_px, rows as u32 * ch, !band, Some(app.cur))?;
-        place_fitted(app, buf, slots::PAGE, rect, key, &img.bitmap, HAlign::Center, true, paper);
+        for &(slot, layer, fill) in layers {
+            let (img, key) = layer_image(app, layer, rows as u32 * ch)?;
+            place_fitted(app, buf, slot, rect, key, &img.bitmap, HAlign::Center, true, fill);
+        }
         return Ok(rect);
     }
-    let (img, key) = page_image(app, app.page, w_px, full_h, !band, Some(app.cur))?;
-    if band {
+    // Every layer has the same word boxes; the first decides the window.
+    let (first, _) = layer_image(app, layers[0].1, full_h)?;
+    let (rect, top) = if band {
         // Whole lines around the selected ayah.
-        let (top, height) = line_window(&img, app.cur, area.height as u32 * ch, lines);
+        let (top, height) = line_window(&first, cur, area.height as u32 * ch, lines);
         let rows = (((height + ch / 2) / ch) as u16).clamp(1, area.height);
-        let rect = Rect::new(x, area.y, cols, rows);
         // Rounding to rows may add or drop a few pixels; keep them centred.
         let shown = rows as u32 * ch;
-        let top = (top + height / 2).saturating_sub(shown / 2).min(img.bitmap.height.saturating_sub(shown));
-        place_window(app, buf, slots::PAGE, rect, key, &img.bitmap, top);
-        Ok(rect)
+        let top = (top + height / 2).saturating_sub(shown / 2).min(first.bitmap.height.saturating_sub(shown));
+        (Rect::new(x, area.y, cols, rows), top)
     } else {
         // A window onto a page taller than the pane, following the ayah.
-        let rect = Rect::new(x, area.y, cols, area.height);
-        let top = viewport_top(&img, app.cur, area.height as u32 * ch);
-        place_window(app, buf, slots::PAGE, rect, key, &img.bitmap, top);
-        Ok(rect)
+        (Rect::new(x, area.y, cols, area.height), viewport_top(&first, cur, area.height as u32 * ch))
+    };
+    for &(slot, layer, _) in layers {
+        let (img, key) = layer_image(app, layer, full_h)?;
+        place_window(app, buf, slot, rect, key, &img.bitmap, top);
     }
+    Ok(rect)
 }
 
 /// Text fallback: the page's words as terminal text on a paper-coloured

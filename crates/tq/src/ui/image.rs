@@ -27,6 +27,54 @@ pub fn page_image(
     highlight: Option<AyahRef>,
 ) -> Result<Image> {
     let theme = app.theme.core();
+    page_image_themed(app, page, width, height, frame, highlight, theme)
+}
+
+/// One layer of a page drawn in two layers, for overlay backends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageLayer {
+    /// Paper and the highlight, no ink. Changes when the selected ayah does.
+    Base,
+    /// Ink, markers and frame on a transparent background. Changes only
+    /// with the page.
+    Ink,
+}
+
+impl PageLayer {
+    /// The colours that make the renderer draw only this layer.
+    pub fn theme(self, full: Theme) -> Theme {
+        match self {
+            PageLayer::Base => Theme { ink: Rgba::TRANSPARENT, marker: Rgba::TRANSPARENT, ..full },
+            PageLayer::Ink => Theme { paper: Rgba::TRANSPARENT, ..full },
+        }
+    }
+}
+
+/// One layer of the page. Both layers are laid out identically (same size,
+/// same frame setting), so stacking `Ink` on `Base` gives the whole page.
+pub fn page_layer(
+    app: &mut App,
+    layer: PageLayer,
+    page: PageNo,
+    width: u32,
+    height: u32,
+    frame: bool,
+    highlight: Option<AyahRef>,
+) -> Result<Image> {
+    let theme = layer.theme(app.theme.core());
+    let highlight = if layer == PageLayer::Base { highlight } else { None };
+    page_image_themed(app, page, width, height, frame, highlight, theme)
+}
+
+fn page_image_themed(
+    app: &mut App,
+    page: PageNo,
+    width: u32,
+    height: u32,
+    frame: bool,
+    highlight: Option<AyahRef>,
+    theme: Theme,
+) -> Result<Image> {
     let key = RenderKey::Page { page, width, height, theme: theme_key(&theme), highlight, frame };
     let id = key.id();
     let data = app.page_data(page)?;
@@ -68,7 +116,7 @@ fn place(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, key: u64, bitma
     match app.gfx.paint_mode() {
         Paint::Cells => app.gfx.paint(buf, area, &bitmap),
         // The terminal draws over these cells; they stay blank.
-        Paint::Overlay => app.images.push(ImageRequest { slot, area, key, bitmap }),
+        Paint::Overlay => app.images.push(ImageRequest { slot, area, key, z: super::slots::z(slot), bitmap }),
         Paint::Text => {}
     }
 }

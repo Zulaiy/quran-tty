@@ -31,6 +31,7 @@ pub mod jump;
 pub mod keymap;
 pub mod persist;
 pub mod pixels;
+pub mod probe;
 pub mod text;
 pub mod theme;
 pub mod app;

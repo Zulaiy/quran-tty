@@ -663,6 +663,7 @@ fn marks_and_doctor_overlays() {
         env: &env,
         size: Some((160, 45)),
         cell_px: Some((10, 22)),
+        probe: Default::default(),
         stdout_is_tty: true,
         selection: &selection,
         store: &DemoStore::new(),
@@ -795,10 +796,13 @@ fn overlay_backend_keeps_cells_blank_and_requests_the_page() {
     let (mut app, _) = recorder_app();
     let buf = render(&mut app, 160, 45);
     dump("reader-overlay", &buf);
+    // Two stacked images: paper with the highlight, then the ink on top.
     let reqs = app.image_requests().to_vec();
-    assert_eq!(reqs.len(), 1);
+    assert_eq!(reqs.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![slots::PAGE, slots::PAGE_INK]);
+    assert_eq!(reqs[0].area, reqs[1].area);
+    assert_eq!((reqs[0].bitmap.width, reqs[0].bitmap.height), (reqs[1].bitmap.width, reqs[1].bitmap.height));
+    assert!(reqs[0].z < reqs[1].z, "the ink must be on top");
     let page = &reqs[0];
-    assert_eq!(page.slot, slots::PAGE);
     assert_eq!((page.bitmap.width, page.bitmap.height), (page.area.width as u32 * 10, page.area.height as u32 * 20));
     // Aspect ratio of the picture.
     let aspect = page.bitmap.width as f32 / page.bitmap.height as f32;
@@ -819,26 +823,28 @@ fn images_are_sent_only_when_they_change() {
     let shows = |ops: &std::cell::RefCell<Vec<Op>>| ops.borrow().iter().filter(|o| matches!(o, Op::Show { .. })).count();
     let hides = |ops: &std::cell::RefCell<Vec<Op>>| ops.borrow().iter().filter(|o| matches!(o, Op::Hide { .. })).count();
 
+    // First frame: the paper layer and the ink layer.
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!((shows(&ops), hides(&ops)), (1, 0));
+    assert_eq!((shows(&ops), hides(&ops)), (2, 0));
 
     // Same frame again: nothing to send.
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!(shows(&ops), 1);
+    assert_eq!(shows(&ops), 2);
 
     // A key that does not change the picture (a message): still nothing.
     keys(&mut app, "y");
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!(shows(&ops), 1);
+    assert_eq!(shows(&ops), 2);
 
-    // The highlight moves: the page is replaced under the same slot.
+    // The highlight moves: only the paper layer is replaced; the ink, which
+    // is the expensive one, stays where it is.
     keys(&mut app, "j");
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!((shows(&ops), hides(&ops)), (2, 0));
+    assert_eq!((shows(&ops), hides(&ops)), (3, 0));
     assert!(matches!(ops.borrow().last(), Some(Op::Show { slot: slots::PAGE, .. })));
 
     // Back to an image seen before: re-sent (the terminal holds one per
@@ -847,28 +853,28 @@ fn images_are_sent_only_when_they_change() {
     keys(&mut app, "k");
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!(shows(&ops), 3);
+    assert_eq!(shows(&ops), 4);
     assert_eq!(app.cache.misses, misses, "served from the render cache");
 
-    // A popup over the page withdraws the image; closing it brings it back.
+    // A popup over the page withdraws both layers; closing it brings them back.
     keys(&mut app, ":");
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!((shows(&ops), hides(&ops)), (3, 1));
+    assert_eq!((shows(&ops), hides(&ops)), (4, 2));
     key(&mut app, KeyCode::Esc);
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!((shows(&ops), hides(&ops)), (4, 1));
+    assert_eq!((shows(&ops), hides(&ops)), (6, 2));
 
     // After a resize the screen was cleared, so everything is sent again.
     app.handle(&Event::Resize(160, 45));
     render(&mut app, 160, 45);
     app.flush_images(&mut out).unwrap();
-    assert_eq!(shows(&ops), 5);
+    assert_eq!(shows(&ops), 8);
 
     // Leaving: every image is removed.
     app.hide_images(&mut out).unwrap();
-    assert_eq!(hides(&ops), 2);
+    assert_eq!(hides(&ops), 4);
 }
 
 #[test]

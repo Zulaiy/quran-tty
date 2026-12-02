@@ -20,12 +20,26 @@ mod study;
 #[cfg(test)]
 mod tests;
 
+pub use image::PageLayer;
 pub use reader::{reader_layout, ReaderLayout};
 
 /// Image slots: a stable number for each place an image can appear.
 pub mod slots {
-    /// The mushaf page (reader and compact line view).
+    /// The mushaf page (reader and compact line view). With an overlay
+    /// backend this is the paper and the highlight only.
     pub const PAGE: u32 = 1;
+    /// Overlay backends: the page's ink, on top of `PAGE`. Moving the
+    /// highlight then re-sends only the cheap bottom layer.
+    pub const PAGE_INK: u32 = 2;
+
+    /// Stacking order of a slot's image.
+    pub fn z(slot: u32) -> i32 {
+        if slot == PAGE_INK {
+            2
+        } else {
+            1
+        }
+    }
     /// Study view: Arabic of the n-th visible ayah row.
     pub const STUDY_ROW: u32 = 100;
     /// Study view: the n-th visible word card.

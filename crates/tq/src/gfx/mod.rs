@@ -101,11 +101,13 @@ pub trait Graphics {
 
     /// [`Paint::Overlay`]: show `bitmap` over `area` (cells), replacing
     /// whatever `slot` showed before. The cursor may be left anywhere.
+    /// `z` is the stacking order: where images overlap, higher is on top.
     fn show(
         &mut self,
         _out: &mut dyn Write,
         _slot: u32,
         _area: Rect,
+        _z: i32,
         _bitmap: &Bitmap,
     ) -> io::Result<()> {
         Ok(())
@@ -126,6 +128,8 @@ pub struct ImageRequest {
     pub area: Rect,
     /// Identifies the pixels: equal keys mean an identical bitmap.
     pub key: u64,
+    /// Stacking order where images overlap; higher is on top.
+    pub z: i32,
     pub bitmap: Rc<Bitmap>,
 }
 
@@ -206,7 +210,7 @@ impl ImageLayer {
         self.stale.clear();
         for &i in &plan.show {
             let r = &requests[i];
-            gfx.show(out, r.slot, r.area, &r.bitmap)?;
+            gfx.show(out, r.slot, r.area, r.z, &r.bitmap)?;
             self.shown.insert(r.slot, (r.key, r.area));
             self.sent += 1;
         }
@@ -245,6 +249,9 @@ pub struct TermEnv {
     pub konsole: bool,
     pub windows_terminal: bool,
     pub tmux: bool,
+    /// What the terminal itself said when asked whether it implements the
+    /// kitty graphics protocol. `None`: not asked, or no usable answer.
+    pub kitty_query: Option<bool>,
 }
 
 impl TermEnv {
@@ -261,6 +268,7 @@ impl TermEnv {
             konsole: has("KONSOLE_VERSION"),
             windows_terminal: has("WT_SESSION"),
             tmux: has("TMUX"),
+            kitty_query: None,
         }
     }
 
@@ -295,9 +303,15 @@ impl TermEnv {
         }
     }
 
+    /// Whether the terminal implements the kitty graphics protocol: its own
+    /// answer when it was asked, otherwise a guess from the environment.
+    pub fn speaks_kitty(&self) -> bool {
+        self.kitty_query.unwrap_or_else(|| self.named_kitty_capable())
+    }
+
     /// The environment names a terminal known to implement the kitty
     /// graphics protocol. This is a guess from variables, not a query.
-    pub fn speaks_kitty(&self) -> bool {
+    pub fn named_kitty_capable(&self) -> bool {
         self.kitty_window_id
             || self.term_is("kitty")
             || self.ghostty
@@ -344,10 +358,18 @@ pub fn select(
     let (wanted, mut note) = match requested {
         Some(k) => (k, format!("{} was asked for", k.name())),
         None if env.speaks_kitty() => {
-            (GfxKind::Kitty, "the terminal looks kitty-capable".to_string())
+            let why = match env.kitty_query {
+                Some(_) => "the terminal answered the kitty graphics query",
+                None => "the terminal looks kitty-capable",
+            };
+            (GfxKind::Kitty, why.to_string())
         }
         None if env.colour() => {
-            (GfxKind::Blocks, "no kitty graphics detected, colour available".to_string())
+            let why = match env.kitty_query {
+                Some(_) => "the terminal did not answer the kitty graphics query, colour available",
+                None => "no kitty graphics detected, colour available",
+            };
+            (GfxKind::Blocks, why.to_string())
         }
         None => (GfxKind::Text, "no colour support detected".to_string()),
     };
@@ -404,6 +426,7 @@ pub mod testing {
             _out: &mut dyn Write,
             slot: u32,
             area: Rect,
+            _z: i32,
             bitmap: &Bitmap,
         ) -> io::Result<()> {
             self.ops.borrow_mut().push(Op::Show { slot, area, w: bitmap.width, h: bitmap.height });
@@ -422,7 +445,7 @@ mod tests {
     use super::*;
 
     fn req(slot: u32, key: u64, area: Rect) -> ImageRequest {
-        ImageRequest { slot, area, key, bitmap: Rc::new(Bitmap::new(1, 1)) }
+        ImageRequest { slot, area, key, z: 1, bitmap: Rc::new(Bitmap::new(1, 1)) }
     }
 
     #[test]
