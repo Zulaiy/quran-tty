@@ -159,7 +159,7 @@ fn reader_three_panes_at_160x45() {
     assert!(status.ends_with(" gfx blocks ✓ "), "{status:?}");
     assert!(status.contains("Demo data"), "{status:?}");
     let hints = hint_row(&rows);
-    assert!(hints.starts_with(" j/k ayah  h/l page  / search  : jump  v study  m mark"), "{hints:?}");
+    assert!(hints.starts_with(" j/k ayah  h/l page  / search  : jump  v study  space play  m mark"), "{hints:?}");
     assert!(hints.ends_with("? help "), "{hints:?}");
     for landmark in ["SURAHS 12", "AYAH 1:5", "Thee do we serve and Thee do", "TRANSLITERATION", "Iyyāka naʿbudu wa iyyāka nastaʿīn", "REVELATION", "Meccan", "JUZ · HIZB", "1 · 1", "PAGE", "WORDS", "BOOKMARKS"] {
         assert_has(&rows, landmark);
@@ -437,11 +437,11 @@ fn palette_empty_states_and_commands() {
     let buf = render(&mut app, 160, 45);
     dump("palette-empty", &buf);
     let r = rows(&buf);
-    assert_has(&r, "23 matches");
+    assert_has(&r, "24 matches");
     assert_has(&r, "SURAHS");
     assert_has(&r, "Yūsuf");
     assert_has(&r, "COMMANDS");
-    assert_has(&r, ":set gfx kitty");
+    assert_has(&r, ":reciter");
 
     keys(&mut app, "2:300");
     let buf = render(&mut app, 160, 45);
@@ -665,6 +665,7 @@ fn marks_and_doctor_overlays() {
         cell_px: Some((10, 22)),
         probe: Default::default(),
         page_fonts: None,
+        audio: None,
         stdout_is_tty: true,
         selection: &selection,
         store: &DemoStore::new(),
@@ -1067,6 +1068,114 @@ fn compare_and_catalogue_survive_tiny_windows() {
         keys(&mut app, "a");
         render(&mut app, w, h);
         app.catalogue_loaded(Ok(Vec::new()));
+        render(&mut app, w, h);
+    }
+}
+
+// -- listening ----------------------------------------------------------------
+
+use crate::listen::Segment;
+
+fn playing_app(gfx: Box<dyn Graphics>) -> App {
+    let mut app = reader_app(gfx);
+    keys(&mut app, " ");
+    app.take_effects();
+    let seg = |word, start_ms, end_ms| Segment { word, last: word, start_ms, end_ms };
+    app.audio_started(
+        AyahRef::new(1, 5),
+        vec![seg(1, 30, 970), seg(2, 980, 1710), seg(3, 1720, 2870), seg(4, 2880, 6290)],
+        Some(6),
+        "test".into(),
+    );
+    app
+}
+
+#[test]
+fn the_status_bar_shows_what_is_playing() {
+    for (w, h) in SIZES {
+        let mut app = playing_app(Box::new(HalfBlocks::new(None)));
+        app.audio_tick(3000);
+        let buf = render(&mut app, w, h);
+        dump("listening", &buf);
+        let r = rows(&buf);
+        let status = status_row(&r);
+        assert!(status.starts_with(" LISTEN "), "{status:?}");
+        assert!(status.contains("▶ 1:5 · 0:03 / 0:06"), "{status:?}");
+        assert_eq!(buf[(1, h - 1)].bg, theme::CHIP_LISTEN);
+    }
+    // Paused, and in the study view too.
+    let mut app = playing_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, " v");
+    let r = rows(&render(&mut app, 160, 45));
+    assert!(status_row(&r).contains("❚❚ 1:5"), "{:?}", status_row(&r));
+}
+
+#[test]
+fn the_recited_word_is_marked_on_the_page() {
+    // Overlay backend: only the bottom layer changes as the voice moves on.
+    let (rec, ops) = Recorder::new((10, 20));
+    let mut app = playing_app(Box::new(rec));
+    let mut out = Vec::new();
+    render(&mut app, 160, 45);
+    app.flush_images(&mut out).unwrap();
+    let base = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE).unwrap().clone();
+    let ink = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE_INK).unwrap().key;
+    let (before, ink_before) = (base(&app), ink(&app));
+
+    app.audio_tick(1000);
+    render(&mut app, 160, 45);
+    let second = base(&app);
+    assert_ne!(second.key, before.key, "a new word gives the bottom layer new pixels");
+    assert_ne!(second.bitmap.data, before.bitmap.data);
+    assert_eq!(ink(&app), ink_before, "the ink layer is untouched");
+    let sent = ops.borrow().len();
+    app.flush_images(&mut out).unwrap();
+    assert_eq!(ops.borrow().len(), sent + 1, "exactly one image is re-sent per word");
+    assert!(matches!(ops.borrow().last(), Some(Op::Show { slot: slots::PAGE, .. })));
+
+    // Same word again: nothing to send.
+    app.audio_tick(1200);
+    render(&mut app, 160, 45);
+    app.flush_images(&mut out).unwrap();
+    assert_eq!(ops.borrow().len(), sent + 1);
+
+    app.audio_tick(3000);
+    render(&mut app, 160, 45);
+    assert_ne!(base(&app).key, second.key);
+
+    // Stopped: the mark goes and the plain page is back.
+    keys(&mut app, " j");
+    keys(&mut app, "k");
+    render(&mut app, 160, 45);
+    assert_eq!(base(&app).key, before.key);
+}
+
+#[test]
+fn reciters_popup_in_every_state() {
+    use crate::listen::Reciter;
+    for (w, h) in SIZES {
+        let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+        keys(&mut app, ":reciter");
+        key(&mut app, KeyCode::Enter);
+        let r = rows(&render(&mut app, w, h));
+        assert_has(&r, "Fetching the list of reciters…");
+        app.reciters_loaded(Ok(vec![
+            Reciter { id: 2, name: "AbdulBaset AbdulSamad".into(), style: Some("Murattal".into()) },
+            Reciter { id: 7, name: "Mishari Rashid al-`Afasy".into(), style: None },
+        ]));
+        let buf = render(&mut app, w, h);
+        dump("reciters", &buf);
+        let r = rows(&buf);
+        assert_has(&r, "AbdulBaset AbdulSamad · Murattal");
+        assert_has(&r, "Mishari Rashid al-`Afasy");
+        assert_has(&r, "in use");
+    }
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, ":reciter");
+    key(&mut app, KeyCode::Enter);
+    app.reciters_loaded(Err(anyhow::anyhow!("offline")));
+    assert_has(&rows(&render(&mut app, 160, 45)), "Could not fetch the list: offline");
+    for (w, h) in [(1, 1), (20, 5), (30, 9)] {
         render(&mut app, w, h);
     }
 }

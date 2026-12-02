@@ -111,6 +111,12 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         Mode::Search => search::draw(app, buf, body),
         Mode::Compare => compare::draw(app, buf, body),
     };
+    // While something plays, the status bar says so on every screen.
+    if let Some(label) = app.listen_label() {
+        chrome_spec.status.chip = "LISTEN";
+        chrome_spec.status.chip_bg = theme::CHIP_LISTEN;
+        chrome_spec.status.info = label;
+    }
     let pending = pending_label(app);
     if !pending.is_empty() {
         chrome_spec.status.right = pending;

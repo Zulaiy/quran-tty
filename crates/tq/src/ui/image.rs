@@ -134,6 +134,34 @@ fn composed(app: &mut App, slot: u32, key: u64, make: impl FnOnce() -> Bitmap) -
     b
 }
 
+/// Colour of the patch behind the word being recited.
+pub const SPOKEN_WORD: Rgba = Rgba(0xE0, 0x96, 0x2A, 0x78);
+
+/// `img` with the word `word_id` marked, and the key of those pixels. The
+/// marked copy is kept per slot, so a word is drawn once however many
+/// frames show it. Without a box for the word, `None`.
+pub fn marked(app: &mut App, slot: u32, key: u64, img: &Rendered, word_id: u32) -> Option<(Rc<Bitmap>, u64)> {
+    let rect = img.words.iter().find(|b| b.word_id == word_id)?.rect;
+    let key = mix(key, &[word_id as u64, 0x5350_4f4b]);
+    // A cache entry of its own, apart from the slot's cropped bitmap.
+    let bitmap = composed(app, slot | 0x4000_0000, key, || {
+        let mut copy = img.bitmap.clone();
+        // The box is as tall as the line slot; the patch hugs the word.
+        let trim = rect.h / 7;
+        pixels::tint_rect(
+            &mut copy,
+            rect.x.saturating_sub(2),
+            rect.y + trim,
+            rect.w + 4,
+            rect.h.saturating_sub(trim * 2),
+            rect.h / 5,
+            SPOKEN_WORD,
+        );
+        copy
+    });
+    Some((bitmap, key))
+}
+
 /// Show `src` in `area`, padded with `fill` (or cut) to the cell grid.
 #[allow(clippy::too_many_arguments)]
 pub fn place_fitted(

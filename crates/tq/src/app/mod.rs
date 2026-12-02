@@ -25,11 +25,13 @@ use crate::translations::CatalogueItem;
 
 pub(crate) mod palette;
 mod compare;
+mod listen;
 mod search;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use compare::{Catalogue, CatalogueStatus};
+pub use listen::{Listen, PlayState, Reciters, Repeat};
 pub use palette::{Action, Palette, PaletteRow, Section};
 pub use search::SearchState;
 
@@ -64,6 +66,8 @@ pub enum Overlay {
     Doctor,
     /// Translations on offer, to add one.
     Catalogue(Catalogue),
+    /// Reciters to choose from.
+    Reciters(Reciters),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -100,6 +104,15 @@ pub enum Effect {
     /// Fetch one translation's text; answer with
     /// [`App::translation_fetched`].
     FetchTranslation(CatalogueItem),
+    /// Play an ayah from its start; answer with [`App::audio_started`] or
+    /// [`App::audio_failed`], then keep the app told with
+    /// [`App::audio_tick`] and [`App::audio_finished`].
+    PlayAyah { recitation: u32, at: AyahRef },
+    PauseAudio,
+    ResumeAudio,
+    StopAudio,
+    /// Fetch the reciters on offer; answer with [`App::reciters_loaded`].
+    FetchReciters,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -170,6 +183,8 @@ pub struct App {
     pub(crate) compare_from: Mode,
     /// A user translation `d` was pressed on once; a second `d` removes it.
     pub(crate) removing: Option<String>,
+    /// Recitation: what is playing and how.
+    pub listen: Listen,
 
     // Data caches (the store may hit a database on every call).
     pages: HashMap<PageNo, Rc<Page>>,
@@ -225,6 +240,10 @@ impl App {
             compare_sel: 0,
             compare_from: Mode::Reader,
             removing: None,
+            listen: Listen {
+                reciter: opts.saved.reciter.clone().unwrap_or_else(|| Listen::default().reciter),
+                ..Listen::default()
+            },
             pages: HashMap::new(),
             ayahs: HashMap::new(),
             words: HashMap::new(),
@@ -298,6 +317,7 @@ impl App {
             pages_ltr: Some(self.pages_ltr),
             translation: self.primary.clone(),
             hidden: self.hidden.iter().cloned().collect(),
+            reciter: Some(self.listen.reciter.clone()),
             marks: self.marks.clone(),
         }
     }
@@ -309,6 +329,7 @@ impl App {
             (Overlay::Help(_), _) => "tq — help".to_string(),
             (Overlay::Doctor, _) => "tq doctor".to_string(),
             (Overlay::Catalogue(_), _) => "tq — add a translation".to_string(),
+            (Overlay::Reciters(_), _) => "tq — reciters".to_string(),
             (_, Mode::Search) => "tq — search".to_string(),
             (_, Mode::Compare) => format!("tq — {} {} · compare", self.surah_name(self.cur.surah), self.cur),
             (_, Mode::Study) => format!("tq — {} · study", self.surah_name(self.cur.surah)),
@@ -700,6 +721,7 @@ impl App {
         match cmd {
             Command::Quit => self.quit = true,
             Command::Doctor => self.overlay = Overlay::Doctor,
+            Command::Reciter => self.open_reciters(),
             Command::Translation { add } => {
                 self.open_compare();
                 if *add {
@@ -779,6 +801,12 @@ impl App {
     }
 
     pub fn key(&mut self, key: KeyEvent) {
+        self.key_inner(key);
+        // Recitation follows the reader to another ayah.
+        self.follow_selection();
+    }
+
+    fn key_inner(&mut self, key: KeyEvent) {
         self.message = None;
         let ctrl = key.modifiers.contains(KeyModifiers::CONTROL);
         if ctrl && key.code == KeyCode::Char('c') {
@@ -808,6 +836,11 @@ impl App {
             Overlay::Catalogue(mut c) => {
                 if self.catalogue_key(&mut c, key) {
                     self.overlay = Overlay::Catalogue(c);
+                }
+            }
+            Overlay::Reciters(mut r) => {
+                if self.reciters_key(&mut r, key) {
+                    self.overlay = Overlay::Reciters(r);
                 }
             }
         }
@@ -928,8 +961,20 @@ impl App {
                 self.quit = true;
                 Ok(())
             }
-            (KeyCode::Char(' ' | 'R' | '[' | ']' | 'H'), _) => {
-                self.unavailable("listening is");
+            (KeyCode::Char(' '), _) => {
+                self.toggle_play();
+                Ok(())
+            }
+            (KeyCode::Char('R'), _) => {
+                self.cycle_repeat();
+                Ok(())
+            }
+            (KeyCode::Char('[' | ']'), _) => {
+                self.unavailable("changing the speed is");
+                Ok(())
+            }
+            (KeyCode::Char('H'), _) => {
+                self.unavailable("hiding upcoming words is");
                 Ok(())
             }
             (KeyCode::Char('t'), _) => {

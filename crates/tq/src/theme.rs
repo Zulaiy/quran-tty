@@ -32,6 +32,7 @@ pub const POP_SEL: Color = rgb(0x1F2833);
 pub const POP_FOOT: Color = rgb(0x0F151C);
 pub const CHIP_SEARCH: Color = rgb(0xD7A6F0);
 pub const CHIP_DOCTOR: Color = rgb(0x8B95A3);
+pub const CHIP_LISTEN: Color = rgb(0x9DB4FF);
 pub const ERROR: Color = rgb(0xF08A8A);
 /// Arabic drawn straight onto the dark background (study view).
 pub const INK_ON_DARK: Rgba = Rgba::rgb(0xED, 0xE6, 0xD3);

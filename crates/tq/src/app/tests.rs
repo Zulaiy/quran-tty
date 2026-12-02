@@ -828,7 +828,7 @@ fn key_releases_are_ignored() {
 #[test]
 fn keys_for_features_not_built_say_so() {
     let mut app = demo_app();
-    for k in [' ', 't', 'r', 'R'] {
+    for k in ['t', 'r', '[', 'H'] {
         keys(&mut app, &k.to_string());
         assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
         assert_eq!(app.cur, r(1, 1));
@@ -1044,4 +1044,185 @@ fn the_translation_command_opens_compare_and_the_catalogue() {
     assert_eq!(app.mode, Mode::Compare);
     assert!(matches!(app.overlay, Overlay::Catalogue(_)));
     assert_eq!(app.take_effects(), vec![Effect::FetchCatalogue]);
+}
+
+// -- listening ----------------------------------------------------------------
+
+use crate::listen::Segment;
+
+fn seg(word: u16, start_ms: u32, end_ms: u32) -> Segment {
+    Segment { word, last: word, start_ms, end_ms }
+}
+
+/// Segments for the four words of 1:5.
+fn four_words() -> Vec<Segment> {
+    vec![seg(1, 30, 970), seg(2, 980, 1710), seg(3, 1720, 2870), seg(4, 2880, 6290)]
+}
+
+/// Press space on `at` and answer the play request as `main` would.
+fn start(app: &mut App, at: AyahRef) {
+    app.goto(at).unwrap();
+    app.take_effects();
+    keys(app, " ");
+    assert_eq!(app.listen.state, PlayState::Starting);
+    assert_eq!(app.take_effects(), vec![Effect::PlayAyah { recitation: 7, at }]);
+    app.audio_started(at, four_words(), Some(6), "test".into());
+    assert_eq!(app.listen.state, PlayState::Playing);
+}
+
+#[test]
+fn space_plays_pauses_and_resumes() {
+    let mut app = demo_app();
+    start(&mut app, r(1, 5));
+    keys(&mut app, " ");
+    assert_eq!(app.listen.state, PlayState::Paused);
+    assert_eq!(app.take_effects(), vec![Effect::PauseAudio]);
+    keys(&mut app, " ");
+    assert_eq!(app.listen.state, PlayState::Playing);
+    assert_eq!(app.take_effects(), vec![Effect::ResumeAudio]);
+    // A second space while the file is still being fetched does nothing.
+    let mut app = demo_app();
+    keys(&mut app, "  ");
+    assert_eq!(app.take_effects().len(), 1);
+}
+
+#[test]
+fn the_word_cursor_follows_the_recitation() {
+    let mut app = demo_app();
+    start(&mut app, r(1, 5));
+    assert!(!app.audio_tick(10), "before the first word nothing changes");
+    assert_eq!(app.spoken_position(), None);
+    assert!(app.audio_tick(1000), "a new word is a change worth drawing");
+    assert_eq!((app.spoken_position(), app.word), (Some(2), 1));
+    assert!(!app.audio_tick(1100), "the same word and second: nothing to draw");
+    assert!(app.audio_tick(3000));
+    assert_eq!(app.word, 3);
+    // The word's id is that of the fourth word of 1:5.
+    let id = app.spoken_word_id().unwrap();
+    let words = app.words_of(r(1, 5)).unwrap();
+    assert_eq!(words.iter().find(|w| w.word.id == id).unwrap().word.position, 4);
+    // The status bar says what plays.
+    let label = app.listen_label().unwrap();
+    assert!(label.starts_with("▶ 1:5 · 0:03 / 0:06 · Mishari"), "{label}");
+}
+
+#[test]
+fn the_end_of_an_ayah_moves_on_to_the_next() {
+    let mut app = demo_app();
+    start(&mut app, r(1, 5));
+    app.audio_finished();
+    assert_eq!(app.cur, r(1, 6), "the reader follows the recitation");
+    assert_eq!(app.listen.state, PlayState::Starting);
+    assert_eq!(app.take_effects(), vec![Effect::PlayAyah { recitation: 7, at: r(1, 6) }]);
+    // Across a surah boundary too.
+    app.audio_started(r(1, 6), vec![], None, "test".into());
+    app.audio_finished();
+    app.audio_started(r(1, 7), vec![], None, "test".into());
+    app.audio_finished();
+    assert_eq!(app.cur, r(2, 1));
+    assert_eq!(app.listen.at, r(2, 1));
+}
+
+#[test]
+fn repeat_plays_the_same_ayah_again() {
+    let mut app = demo_app();
+    start(&mut app, r(1, 5));
+    keys(&mut app, "R");
+    assert_eq!(app.listen.repeat, Repeat::Ayah);
+    assert!(app.listen_label().unwrap().ends_with("repeat ayah"));
+    app.audio_finished();
+    assert_eq!(app.cur, r(1, 5));
+    assert_eq!(app.take_effects(), vec![Effect::PlayAyah { recitation: 7, at: r(1, 5) }]);
+    keys(&mut app, "R");
+    assert_eq!(app.listen.repeat, Repeat::Off);
+}
+
+#[test]
+fn moving_while_playing_takes_the_recitation_along() {
+    let mut app = demo_app();
+    start(&mut app, r(1, 2));
+    keys(&mut app, "j");
+    assert_eq!(app.cur, r(1, 3));
+    assert_eq!(app.listen.at, r(1, 3));
+    assert_eq!(app.take_effects(), vec![Effect::PlayAyah { recitation: 7, at: r(1, 3) }]);
+    // A late answer for the ayah left behind is ignored.
+    app.audio_started(r(1, 2), four_words(), Some(6), "test".into());
+    assert_eq!(app.listen.state, PlayState::Starting);
+    app.audio_started(r(1, 3), four_words(), Some(6), "test".into());
+    assert_eq!(app.listen.state, PlayState::Playing);
+
+    // Moving while paused stops; space then starts at the new place.
+    keys(&mut app, " ");
+    app.take_effects();
+    keys(&mut app, "j");
+    assert_eq!(app.listen.state, PlayState::Stopped);
+    assert_eq!(app.take_effects(), vec![Effect::StopAudio]);
+    assert_eq!(app.listen_label(), None);
+}
+
+#[test]
+fn the_last_ayah_ends_the_recitation() {
+    let mut app = demo_app();
+    let last = app.surahs.last().map(|s| r(s.number, s.ayah_count)).unwrap();
+    start(&mut app, last);
+    app.audio_finished();
+    assert_eq!(app.listen.state, PlayState::Stopped);
+    assert_eq!(app.take_effects(), vec![Effect::StopAudio]);
+    assert!(message(&app).contains("end of the mushaf"));
+}
+
+#[test]
+fn a_playback_failure_stops_and_says_why() {
+    let mut app = demo_app();
+    keys(&mut app, " ");
+    app.audio_failed("neither mpv nor ffplay found");
+    assert_eq!(app.listen.state, PlayState::Stopped);
+    assert!(is_error(&app));
+    assert!(message(&app).contains("cannot play 1:1: neither mpv nor ffplay found"));
+    // Ticks and endings that arrive afterwards change nothing.
+    assert!(!app.audio_tick(500));
+    app.audio_finished();
+    assert_eq!(app.cur, r(1, 1));
+}
+
+#[test]
+fn choosing_a_reciter_is_remembered_and_restarts_what_plays() {
+    use crate::listen::Reciter;
+    let mut app = demo_app();
+    start(&mut app, r(1, 5));
+    keys(&mut app, ":reciter");
+    enter(&mut app);
+    assert!(matches!(&app.overlay, Overlay::Reciters(r) if r.loaded.is_none()));
+    assert_eq!(app.take_effects(), vec![Effect::FetchReciters]);
+    app.reciters_loaded(Ok(vec![
+        Reciter { id: 2, name: "AbdulBaset AbdulSamad".into(), style: Some("Murattal".into()) },
+        Reciter { id: 7, name: "Mishari Rashid al-`Afasy".into(), style: None },
+    ]));
+    // The cursor starts on the reciter in use.
+    assert!(matches!(&app.overlay, Overlay::Reciters(r) if r.sel == 1));
+    key(&mut app, KeyCode::Up);
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::None));
+    assert_eq!(app.listen.reciter, (2, "AbdulBaset AbdulSamad · Murattal".to_string()));
+    let effects = app.take_effects();
+    assert!(effects.contains(&Effect::Save));
+    assert!(effects.contains(&Effect::PlayAyah { recitation: 2, at: r(1, 5) }), "{effects:?}");
+    // Saved and restored.
+    let saved = app.saved();
+    assert_eq!(saved.reciter, Some((2, "AbdulBaset AbdulSamad · Murattal".to_string())));
+    let again = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved, ..Default::default() },
+    )
+    .unwrap();
+    assert_eq!(again.listen.reciter.0, 2);
+
+    // A list that cannot be fetched says so.
+    let mut app = demo_app();
+    keys(&mut app, ":reciter");
+    enter(&mut app);
+    app.reciters_loaded(Err(anyhow::anyhow!("offline")));
+    assert!(matches!(&app.overlay, Overlay::Reciters(r) if matches!(&r.loaded, Some(Err(e)) if e.contains("offline"))));
 }

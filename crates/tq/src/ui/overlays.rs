@@ -7,7 +7,7 @@ use ratatui::layout::Rect;
 use ratatui::style::Style;
 
 use super::chrome::{self, bold, fg, put, put_fit, put_right, put_segs};
-use crate::app::{App, Catalogue, CatalogueStatus, HelpState, Overlay, Palette, Section};
+use crate::app::{App, Catalogue, CatalogueStatus, HelpState, Overlay, Palette, Reciters, Section};
 use crate::doctor::Mark;
 use crate::keymap::{self, KeyGroup};
 use crate::text::{width, wrap};
@@ -21,7 +21,73 @@ pub fn draw(app: &mut App, buf: &mut Buffer, area: Rect) -> Rect {
         Overlay::Marks { sel } => marks(app, buf, area, *sel),
         Overlay::Doctor => doctor(app, buf, area),
         Overlay::Catalogue(c) => catalogue(app, buf, area, c),
+        Overlay::Reciters(r) => reciters(app, buf, area, r),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Choose a reciter
+// ---------------------------------------------------------------------------
+
+fn reciters(app: &App, buf: &mut Buffer, area: Rect, r: &Reciters) -> Rect {
+    let w = area.width.saturating_sub(4).min(64);
+    let h = area.height.saturating_sub(2).min(r.items.len().max(3) as u16 + 6);
+    if w < 24 || h < 6 {
+        let rect = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, area.height.min(1));
+        chrome::clear(buf, rect, Style::new().bg(theme::POP_BG));
+        put_fit(buf, rect.x, rect.y, rect.width, "reciters: the window is too small", fg(theme::DIM));
+        return rect;
+    }
+    let rect = Rect::new(area.x + (area.width - w) / 2, area.y + ((area.height - h) / 2).min(3), w, h);
+    let inner = popup(buf, rect);
+    put(buf, inner.x + 2, inner.y, inner.width.saturating_sub(4), "Reciter", bold(theme::ACCENT));
+    chrome::hrule(buf, Rect::new(inner.x, inner.y + 1, inner.width, 1), theme::BORDER);
+    let key = fg(theme::BRIGHT);
+    let dim = fg(theme::DIM);
+    let (rest, foot) = footer(buf, inner, 1);
+    if foot.height > 0 {
+        put_segs(
+            buf,
+            foot.x + 2,
+            foot.y,
+            inner.width.saturating_sub(4),
+            &[("↑↓", key), (" move  ", dim), ("↵", key), (" choose  ", dim), ("esc", key), (" close", dim)],
+        );
+    }
+    let list = Rect::new(rest.x, rest.y + 2, rest.width, rest.height.saturating_sub(2));
+    match &r.loaded {
+        None => {
+            put_fit(buf, list.x + 2, list.y, list.width.saturating_sub(4), "Fetching the list of reciters…", dim);
+        }
+        Some(Err(e)) => {
+            for (i, l) in wrap(&format!("Could not fetch the list: {e}"), list.width.saturating_sub(4) as usize)
+                .iter()
+                .enumerate()
+                .take(list.height as usize)
+            {
+                put_fit(buf, list.x + 2, list.y + i as u16, list.width - 4, l, fg(theme::ERROR));
+            }
+        }
+        Some(Ok(())) => {
+            let rows = list.height as usize;
+            let first = r.sel.saturating_sub(rows.saturating_sub(1));
+            for (n, item) in r.items.iter().enumerate().skip(first).take(rows) {
+                let y = list.y + (n - first) as u16;
+                let selected = n == r.sel;
+                if selected {
+                    chrome::fill(buf, Rect::new(list.x, y, list.width, 1), Style::new().bg(theme::POP_SEL));
+                    chrome::fill(buf, Rect::new(list.x, y, 1, 1), Style::new().bg(theme::ACCENT));
+                }
+                let current = item.id == app.listen.reciter.0;
+                let style = if selected { bold(theme::BRIGHT) } else { fg(theme::TEXT) };
+                put_fit(buf, list.x + 2, y, list.width.saturating_sub(14), &item.label(), style);
+                if current {
+                    put_right(buf, Rect::new(list.x, y, list.width - 2, 1), "in use", fg(theme::TEAL));
+                }
+            }
+        }
+    }
+    rect
 }
 
 // ---------------------------------------------------------------------------

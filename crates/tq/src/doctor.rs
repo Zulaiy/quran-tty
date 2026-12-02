@@ -52,6 +52,8 @@ pub struct Facts<'a> {
     pub database: Option<(&'a Path, bool)>,
     /// Page fonts on disk, out of how many (real data only).
     pub page_fonts: Option<(usize, usize)>,
+    /// What would play recitations, in words, and whether anything can.
+    pub audio: Option<(String, bool)>,
     pub state_file: Option<&'a Path>,
 }
 
@@ -134,6 +136,9 @@ pub fn run(f: &Facts) -> Vec<Check> {
         )),
         None => {}
     }
+    if let Some((what, works)) = &f.audio {
+        out.push(check(if *works { Mark::Ok } else { Mark::No }, "audio", what.clone()));
+    }
     if let Some((path, exists)) = f.database {
         out.push(if exists {
             check(Mark::Ok, "database", format!("{} (found)", path.display()))
@@ -184,6 +189,7 @@ mod tests {
             cell_px: None,
             probe: Probe::default(),
             page_fonts: None,
+            audio: None,
             stdout_is_tty: true,
             selection: &selection,
             store: &store,
@@ -223,6 +229,7 @@ mod tests {
             cell_px: Some((10, 22)),
             probe: Probe::default(),
             page_fonts: None,
+            audio: None,
             stdout_is_tty: false,
             selection: &selection,
             store: &store,

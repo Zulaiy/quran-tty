@@ -16,7 +16,7 @@ use ratatui::crossterm::terminal::{
 use ratatui::Terminal;
 use tq_core::{PageRenderer, QuranStore, Result};
 
-use tq::app::{App, AppOptions, Effect};
+use tq::app::{App, AppOptions, Effect, PlayState};
 use tq::cli::{self, Action, Args};
 use tq::demo::{DemoRenderer, DemoStore};
 use tq::doctor::{self, Check};
@@ -140,6 +140,10 @@ fn doctor_report(
         stdout_is_tty: tty,
         probe,
         page_fonts: database.filter(|p| p.is_file() && !demo).and_then(|p| p.parent()).map(setup::page_fonts_present),
+        audio: {
+            let found = tq_audio::available();
+            Some((found.describe(), found != tq_audio::Available::Nothing))
+        },
         selection,
         store,
         demo,
@@ -240,12 +244,18 @@ fn run(args: Args) -> Result<()> {
     }
     let mut terminal = Terminal::new(CrosstermBackend::new(out))?;
 
+    let mut audio = tq::audio::Session::new(&cli::data_dir());
     let result = (|| -> Result<()> {
         let mut title = String::new();
+        // Whether anything changed since the last frame was drawn.
+        let mut dirty = true;
         loop {
-            terminal.draw(|frame| app.draw(frame))?;
-            // Images go out after the cells, and only the ones that changed.
-            app.flush_images(terminal.backend_mut())?;
+            if dirty {
+                terminal.draw(|frame| app.draw(frame))?;
+                // Images go out after the cells, and only the ones that changed.
+                app.flush_images(terminal.backend_mut())?;
+                dirty = false;
+            }
             let wanted = app.title();
             if wanted != title {
                 execute!(terminal.backend_mut(), SetTitle(&wanted))?;
@@ -254,8 +264,24 @@ fn run(args: Args) -> Result<()> {
 
             // Wait for input, then take everything already queued so a held
             // key does not cost one frame per repeat.
-            let mut next = Some(event::read()?);
+            // While a recitation plays, wake up regularly to follow it.
+            let listening = matches!(app.listen.state, PlayState::Playing);
+            let mut next = if !listening || event::poll(Duration::from_millis(40))? {
+                Some(event::read()?)
+            } else {
+                None
+            };
+            if listening {
+                if let Some(pos) = audio.position_ms() {
+                    dirty |= app.audio_tick(pos);
+                }
+                if audio.finished() {
+                    app.audio_finished();
+                    dirty = true;
+                }
+            }
             while let Some(ev) = next.take() {
+                dirty = true;
                 if let Event::Resize(..) = ev {
                     if let Some(px) = cell_px(probe.cell_px) {
                         app.set_cell_px(px);
@@ -268,6 +294,7 @@ fn run(args: Args) -> Result<()> {
             }
 
             for effect in app.take_effects() {
+                dirty = true;
                 match effect {
                     Effect::Copy(s) => {
                         if raw_escapes_ok() {
@@ -302,6 +329,28 @@ fn run(args: Args) -> Result<()> {
                             .get(&translations::texts_url(item.resource_id), 32 << 20)
                             .and_then(|json| translations::parse_texts(&json));
                         app.translation_fetched(&item, result);
+                    }
+                    Effect::PlayAyah { recitation, at } => {
+                        // Show "…" before a fetch that may take a moment.
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        match audio.play(recitation, at) {
+                            Ok(started) => app.audio_started(at, started.segments, started.duration_s, started.player),
+                            Err(e) => app.audio_failed(format!("{e:#}")),
+                        }
+                    }
+                    Effect::PauseAudio => audio.pause(),
+                    Effect::ResumeAudio => {
+                        if let Err(e) = audio.resume() {
+                            app.audio_failed(format!("{e:#}"));
+                        }
+                    }
+                    Effect::StopAudio => audio.stop(),
+                    Effect::FetchReciters => {
+                        terminal.draw(|frame| app.draw(frame))?;
+                        app.flush_images(terminal.backend_mut())?;
+                        let result = audio.reciters();
+                        app.reciters_loaded(result);
                     }
                     Effect::SetGfx(kind) => {
                         app.hide_images(terminal.backend_mut())?;

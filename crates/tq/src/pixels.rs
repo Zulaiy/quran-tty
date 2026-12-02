@@ -138,3 +138,74 @@ mod tests {
         assert_eq!(cells_for(5, 0), 5);
     }
 }
+
+/// Blend `color` over a rectangle of `bmp`, corners rounded by `radius`
+/// pixels. Parts of the rectangle outside the bitmap are ignored.
+pub fn tint_rect(bmp: &mut Bitmap, x: u32, y: u32, w: u32, h: u32, radius: u32, color: Rgba) {
+    let Rgba(r, g, b, a) = color;
+    if a == 0 || w == 0 || h == 0 {
+        return;
+    }
+    let (x1, y1) = ((x + w).min(bmp.width), (y + h).min(bmp.height));
+    let radius = radius.min(w / 2).min(h / 2) as i64;
+    let src = [r as u32, g as u32, b as u32];
+    let a = a as u32;
+    for py in y.min(y1)..y1 {
+        for px in x.min(x1)..x1 {
+            // Distance into the corner squares decides what the rounding cuts.
+            let dx = (radius - (px - x) as i64).max((px - x) as i64 - (w as i64 - 1 - radius)).max(0);
+            let dy = (radius - (py - y) as i64).max((py - y) as i64 - (h as i64 - 1 - radius)).max(0);
+            if dx * dx + dy * dy > radius * radius {
+                continue;
+            }
+            let i = (py as usize * bmp.width as usize + px as usize) * 4;
+            let p = &mut bmp.data[i..i + 4];
+            let da = p[3] as u32;
+            // Straight-alpha "over".
+            let out_a = a + da * (255 - a) / 255;
+            if out_a == 0 {
+                continue;
+            }
+            for c in 0..3 {
+                let num = src[c] * a * 255 + p[c] as u32 * da * (255 - a);
+                p[c] = (num / (out_a * 255)).min(255) as u8;
+            }
+            p[3] = out_a.min(255) as u8;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tint_tests {
+    use super::*;
+
+    #[test]
+    fn tint_blends_over_opaque_and_transparent_pixels() {
+        let mut bmp = Bitmap::new(8, 8);
+        for p in bmp.data.chunks_exact_mut(4).take(32) {
+            p.copy_from_slice(&[200, 200, 200, 255]); // top half opaque grey
+        }
+        tint_rect(&mut bmp, 2, 2, 4, 4, 0, Rgba(0, 0, 0, 128));
+        let at = |x: usize, y: usize| bmp.data[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4].to_vec();
+        // Opaque grey darkened by half black.
+        let p = at(3, 3);
+        assert!((98..=101).contains(&p[0]) && p[3] == 255, "{p:?}");
+        // Transparent pixels take the tint's own colour and alpha.
+        assert_eq!(at(3, 5), vec![0, 0, 0, 128]);
+        // Outside the rectangle nothing changes.
+        assert_eq!(at(0, 0), vec![200, 200, 200, 255]);
+        assert_eq!(at(7, 7), vec![0, 0, 0, 0]);
+        // Reaching past the edge is harmless.
+        tint_rect(&mut bmp, 6, 6, 50, 50, 3, Rgba(255, 0, 0, 255));
+    }
+
+    #[test]
+    fn rounded_corners_are_cut() {
+        let mut bmp = Bitmap::new(20, 20);
+        tint_rect(&mut bmp, 0, 0, 20, 20, 6, Rgba(9, 9, 9, 255));
+        let alpha = |x: usize, y: usize| bmp.data[(y * 20 + x) * 4 + 3];
+        assert_eq!(alpha(0, 0), 0, "the very corner is outside the rounding");
+        assert_eq!(alpha(10, 10), 255);
+        assert_eq!(alpha(10, 0), 255, "edges between the corners are filled");
+    }
+}

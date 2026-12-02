@@ -22,6 +22,8 @@ pub struct Saved {
     pub translation: Option<String>,
     /// Ids of installed translations hidden from the compare view.
     pub hidden: Vec<String>,
+    /// Recitation id and reciter name.
+    pub reciter: Option<(u32, String)>,
     pub marks: BTreeMap<char, AyahRef>,
 }
 
@@ -45,6 +47,9 @@ impl Saved {
         }
         if !self.hidden.is_empty() {
             s.push_str(&format!("hidden = \"{}\"\n", self.hidden.join(",")));
+        }
+        if let Some((id, name)) = &self.reciter {
+            s.push_str(&format!("reciter = \"{id} {}\"\n", name.replace('"', "'")));
         }
         if !self.marks.is_empty() {
             s.push_str("\n[marks]\n");
@@ -85,6 +90,13 @@ impl Saved {
                 ("", "translation") if !value.is_empty() => out.translation = Some(value.to_string()),
                 ("", "hidden") => {
                     out.hidden = value.split(',').map(str::trim).filter(|v| !v.is_empty()).map(str::to_string).collect();
+                }
+                ("", "reciter") => {
+                    out.reciter = value.split_once(' ').and_then(|(id, name)| {
+                        let name = name.trim();
+                        let id = id.parse().ok()?;
+                        (!name.is_empty()).then(|| (id, name.to_string()))
+                    });
                 }
                 ("marks", k) => {
                     let mut chars = k.chars();
@@ -147,6 +159,7 @@ mod tests {
             pages_ltr: Some(true),
             translation: Some("qc.20".to_string()),
             hidden: vec!["en.pickthall".to_string(), "qc.32".to_string()],
+            reciter: Some((12, "Mahmoud Khalil Al-Husary · Muallim".to_string())),
             marks: BTreeMap::new(),
         };
         s.marks.insert('a', AyahRef::new(18, 10));

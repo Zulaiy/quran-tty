@@ -55,8 +55,8 @@ pub const READ: KeyGroup = KeyGroup {
 pub const LISTEN: KeyGroup = KeyGroup {
     title: "LISTEN",
     keys: &[
-        soon("space", "play / pause"),
-        soon("R", "repeat ayah / range"),
+        k("space", "play / pause"),
+        k("R", "repeat this ayah"),
         soon("[  ]", "slower / faster"),
         soon("H", "hide upcoming words"),
     ],
@@ -65,7 +65,7 @@ pub const LISTEN: KeyGroup = KeyGroup {
 pub const COMMANDS: KeyGroup = KeyGroup {
     title: "COMMANDS",
     keys: &[
-        soon(":reciter", "choose a reciter"),
+        k(":reciter", "choose a reciter"),
         k(":translation", "switch or add one"),
         k(":set gfx", "pick a renderer"),
         k(":doctor", "check this terminal"),

@@ -7,7 +7,7 @@ use ratatui::style::{Modifier, Style};
 use tq_core::{LineKind, Result, Rgba, WordKind};
 
 use super::chrome::{self, bold, fg, italic, put, put_fit, put_right, put_segs, Status};
-use super::image::{line_window, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer};
+use super::image::{line_window, marked, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer};
 use super::{gfx_label, slots, Chrome, PAGE_ASPECT};
 use crate::app::palette::revelation_name;
 use crate::app::App;
@@ -52,6 +52,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
         ("/", "search"),
         (":", "jump"),
         ("v", "study"),
+        ("space", "play"),
         ("m", "mark"),
     ];
     let status = match layout {
@@ -407,6 +408,7 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
     };
     let cur = app.cur;
     let page = app.page;
+    let spoken = app.spoken_word_id();
     let layer_image = |app: &mut App, layer: Option<PageLayer>, h: u32| match layer {
         Some(l) => page_layer(app, l, page, w_px, h, !band, Some(cur)),
         None => page_image(app, page, w_px, h, !band, Some(cur)),
@@ -417,9 +419,13 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
         let rows = (((full_h + ch / 2) / ch) as u16).clamp(1, area.height);
         let y = if band { area.y } else { area.y + (area.height - rows) / 2 };
         let rect = Rect::new(x, y, cols, rows);
-        for &(slot, layer, fill) in layers {
+        for (n, &(slot, layer, fill)) in layers.iter().enumerate() {
             let (img, key) = layer_image(app, layer, rows as u32 * ch)?;
-            place_fitted(app, buf, slot, rect, key, &img.bitmap, HAlign::Center, true, fill);
+            // The word being recited is marked on the bottom layer.
+            match spoken.filter(|_| n == 0).and_then(|id| marked(app, slot, key, &img, id)) {
+                Some((bitmap, key)) => place_fitted(app, buf, slot, rect, key, &bitmap, HAlign::Center, true, fill),
+                None => place_fitted(app, buf, slot, rect, key, &img.bitmap, HAlign::Center, true, fill),
+            }
         }
         return Ok(rect);
     }
@@ -437,9 +443,12 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
         // A window onto a page taller than the pane, following the ayah.
         (Rect::new(x, area.y, cols, area.height), viewport_top(&first, cur, area.height as u32 * ch))
     };
-    for &(slot, layer, _) in layers {
+    for (n, &(slot, layer, _)) in layers.iter().enumerate() {
         let (img, key) = layer_image(app, layer, full_h)?;
-        place_window(app, buf, slot, rect, key, &img.bitmap, top);
+        match spoken.filter(|_| n == 0).and_then(|id| marked(app, slot, key, &img, id)) {
+            Some((bitmap, key)) => place_window(app, buf, slot, rect, key, &bitmap, top),
+            None => place_window(app, buf, slot, rect, key, &img.bitmap, top),
+        }
     }
     Ok(rect)
 }

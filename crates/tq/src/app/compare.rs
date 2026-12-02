@@ -107,7 +107,7 @@ impl App {
                     self.fail(e);
                 }
             }
-            KeyCode::Char('x') | KeyCode::Char(' ') => {
+            KeyCode::Char('x') => {
                 if let Some(t) = selected {
                     if !self.hidden.remove(&t.id) {
                         self.hidden.insert(t.id);

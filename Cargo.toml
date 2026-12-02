@@ -5,6 +5,7 @@ members = [
     "crates/tq-kitty",
     "crates/tq-data",
     "crates/tq-render",
+    "crates/tq-audio",
     "crates/tq",
 ]
 
@@ -19,6 +20,7 @@ tq-core = { path = "crates/tq-core" }
 tq-kitty = { path = "crates/tq-kitty" }
 tq-data = { path = "crates/tq-data" }
 tq-render = { path = "crates/tq-render" }
+tq-audio = { path = "crates/tq-audio" }
 
 # Rendering is unusably slow unoptimised, so dependencies are always optimised.
 [profile.dev]

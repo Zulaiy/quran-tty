@@ -65,12 +65,30 @@ tq --demo          built-in demo data, no downloads needed
 | `v` | page view / study view |
 | `w` `b` | next / previous word in study view |
 | `T` | compare translations; there, `a` adds one, `P` makes one primary, `x` hides one |
+| `space` | play / pause the recitation from the selected ayah |
+| `R` | repeat the ayah |
+| `:reciter` | choose a reciter |
 | `m` `'` | mark an ayah / jump to a mark |
 | `y` | copy the reference |
 | `c` | cream / night page |
 | `+` `-` | Arabic size |
 | `?` | every key |
 | `q` | quit |
+
+## Listening
+
+`space` recites from the selected ayah and carries on through the mushaf. The
+page follows: the ayah is highlighted and the word being recited is marked,
+on the page and in the study view. Moving to another ayah takes the
+recitation with you.
+
+Sound comes from the system's audio device on Windows and macOS. On Linux
+(including WSL) tq uses `mpv` or `ffplay`, so install one of them:
+`sudo apt install mpv`. `tq doctor` says what it found. `TQ_AUDIO_PLAYER`
+forces a choice: `builtin`, `mpv` or `ffplay`.
+
+Recordings and word timings come from quran.com when first needed and are
+kept under `data/audio/`, so a surah heard once plays offline.
 
 ## What is inside
 
@@ -80,6 +98,7 @@ tq --demo          built-in demo data, no downloads needed
 | `tq-kitty` | The kitty graphics protocol: encode, chunk, place, delete, parse replies |
 | `tq-data` | Reads `data/tq.db`: text, page layout, translation, search |
 | `tq-render` | Draws a page or an ayah to pixels |
+| `tq-audio` | Plays a sound file: system audio, or mpv / ffplay |
 | `tq` | The app |
 
 `docs/ARCHITECTURE.md` describes how they fit; `docs/DATA.md` describes the
