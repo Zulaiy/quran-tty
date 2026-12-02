@@ -1,0 +1,14 @@
+[package]
+name = "tq"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "A Quran reader for the terminal"
+
+[[bin]]
+name = "tq"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+tq-core.workspace = true

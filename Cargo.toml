@@ -1,0 +1,28 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/tq-core",
+    "crates/tq-kitty",
+    "crates/tq-data",
+    "crates/tq-render",
+    "crates/tq",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+anyhow = "1"
+tq-core = { path = "crates/tq-core" }
+tq-kitty = { path = "crates/tq-kitty" }
+tq-data = { path = "crates/tq-data" }
+tq-render = { path = "crates/tq-render" }
+
+# Rendering is unusably slow unoptimised, so dependencies are always optimised.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

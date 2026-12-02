@@ -1,0 +1,9 @@
+[package]
+name = "tq-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared types and traits for tq, a Quran reader for the terminal"
+
+[dependencies]
+anyhow.workspace = true

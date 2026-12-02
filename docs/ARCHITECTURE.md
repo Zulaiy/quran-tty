@@ -1,0 +1,90 @@
+# tq — architecture and working agreement
+
+tq is a Quran reader for the terminal. Arabic is never left to the terminal:
+tq shapes it with a mushaf font, rasterises it, and sends the picture with the
+kitty graphics protocol. Menus, panels and status bars are ordinary terminal
+text.
+
+## Crates
+
+| Crate | Owner | Depends on | Job |
+|---|---|---|---|
+| `tq-core` | frozen | anyhow | Shared types and the `QuranStore` / `PageRenderer` traits. The contract. |
+| `tq-kitty` | kitty agent | (std only, small deps ok) | Kitty graphics protocol: encode, chunk, place, delete, query, detect. |
+| `tq-data` | data agent | tq-core | Builds and reads `data/tq.db`; implements `QuranStore`. |
+| `tq-render` | render agent | tq-core | Rasterises pages and ayahs; implements `PageRenderer`. |
+| `tq` | app agent | tq-core (others wired at integration) | The terminal app. |
+
+## Working agreement (several agents edit this repo at once)
+
+1. Edit only your own crate directory, plus files this document assigns to you.
+   Never edit `crates/tq-core`. If the contract is missing something, work
+   around it and say so in your final report.
+2. Do not depend on another agent's crate. Code against `tq-core` only. The
+   lead wires the crates together after everyone finishes.
+3. Build and test only your crate: `cargo build -p <crate>`, `cargo test -p <crate>`.
+   The `target/` directory is shared, so a build may wait on a lock held by
+   another agent; that is normal, just wait. The machine has 2 cores.
+4. Add dependencies in your own crate's `Cargo.toml` with explicit versions.
+   Prefer few, well-known, pure-Rust crates. The app must also build on Windows.
+5. Do not run `git` commands that change history or the index (no commit, add,
+   stash, checkout, reset). The lead commits.
+6. Downloaded files are untrusted data. Put each download in its own new empty
+   directory under `data/raw/`, keep scripts in `scripts/`, pass paths as
+   arguments, and run Python that reads them with `python3 -I`.
+7. `cargo clippy -p <crate>` clean and `cargo test -p <crate>` green before you
+   report. Report honestly what works, what is untested and what is stubbed.
+
+## Paths
+
+Everything is rooted at `/home/claude/tq-app`.
+
+- `data/` — fetched and generated data (git-ignored).
+  - `data/raw/qpc-v1-layout/qpc-v1-15-lines.db` — QUL layout, Madinah 1405H print.
+  - `data/raw/qpc-v2-layout/qpc-v2-15-lines.db` — same schema, 1421H print.
+  - `data/fonts/qpc-v1/p{N}.ttf` — page fonts, N = 1..604 without padding.
+    Pages 1, 2, 3 and 604 are already there. Source pattern:
+    `https://static-cdn.tarteel.ai/qul/fonts/quran_fonts/v1/ttf/p{N}.ttf`
+  - `data/tq.db` — the normalised database the app reads (built by the data agent).
+- `docs/ref/kitty-graphics-protocol.rst` — the protocol spec, from the kitty repo.
+- `out/` — scratch output such as test PNGs (git-ignored).
+- Design mockups (HTML, read them as text): `/home/claude/tq/project/*.dc.html`.
+
+The data directory is found at run time as: `$TQ_DATA_DIR`, else `./data`,
+else the platform data dir (`~/.local/share/tq`, `%APPDATA%\tq`).
+
+## The mushaf layout (verified against the raw database)
+
+`pages(page_number, line_number, line_type, is_centered, first_word_id, last_word_id, surah_number)`
+
+- `line_type` is `ayah`, `basmallah` or `surah_name`. Counts: 8820 / 112 / 114.
+- For `ayah` lines, `first_word_id..=last_word_id` is an inclusive range of
+  sequential word ids, 1..=83668. Ayah-end markers are words too.
+- `surah_name` lines carry `surah_number`; `basmallah` lines carry nothing.
+- Empty cells are empty strings, not NULL.
+- 604 pages, 15 line slots. Pages 1 and 2 use only 8 lines, all centred.
+
+Page 1 is: line 1 surah name; line 2 words 1-5; 3: 6-10; 4: 11-17; 5: 18-23;
+6: 24-29; 7: 30-33; 8: 34-36.
+
+Words come from the quran.com API, which lines up with those ids:
+`https://api.quran.com/api/v4/verses/by_page/{page}?words=true&word_fields=code_v1,text_uthmani,line_number,page_number,v1_page&per_page=50&mushaf=2`
+returns, per word: `id`, `position`, `char_type_name` (`word` / `end`),
+`code_v1` (the glyph in that page's font), `text_uthmani`, `line_number`,
+`v1_page`, plus a short English `translation` and `transliteration`.
+Check the id alignment rather than trusting it.
+
+## Rendering model
+
+A QPC V1 page font has one glyph per word of that page. To set a line:
+take the words in order, draw them right to left, and for a justified line
+spread the leftover width evenly between words; for a centred line use
+natural spacing and centre it. All 15 line slots have equal height.
+
+## Graphics model
+
+The app reserves a rectangle of cells for the page, renders a bitmap sized to
+that rectangle in device pixels (cells x cell pixel size), transmits it once
+under an image id, and places it. Moving the highlight or turning the page
+replaces the image under the same id. Fallbacks when the kitty protocol is
+missing: half-block characters, then plain text.
