@@ -1,0 +1,386 @@
+{
+ "page": 1,
+ "mushaf": "qpc-v1",
+ "lines": [
+  {
+   "number": 1,
+   "kind": "surah_name",
+   "centered": true,
+   "words": [],
+   "surah": 1
+  },
+  {
+   "number": 2,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 1,
+     "surah": 1,
+     "ayah": 1,
+     "position": 1,
+     "kind": "word",
+     "text": "بِسْمِ",
+     "glyph": "ﭑ"
+    },
+    {
+     "id": 2,
+     "surah": 1,
+     "ayah": 1,
+     "position": 2,
+     "kind": "word",
+     "text": "ٱللَّهِ",
+     "glyph": "ﭒ"
+    },
+    {
+     "id": 3,
+     "surah": 1,
+     "ayah": 1,
+     "position": 3,
+     "kind": "word",
+     "text": "ٱلرَّحْمَـٰنِ",
+     "glyph": "ﭓ"
+    },
+    {
+     "id": 4,
+     "surah": 1,
+     "ayah": 1,
+     "position": 4,
+     "kind": "word",
+     "text": "ٱلرَّحِيمِ",
+     "glyph": "ﭔ"
+    },
+    {
+     "id": 5,
+     "surah": 1,
+     "ayah": 1,
+     "position": 5,
+     "kind": "end",
+     "text": "١",
+     "glyph": "ﭕ"
+    }
+   ]
+  },
+  {
+   "number": 3,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 6,
+     "surah": 1,
+     "ayah": 2,
+     "position": 1,
+     "kind": "word",
+     "text": "ٱلْحَمْدُ",
+     "glyph": "ﭖ"
+    },
+    {
+     "id": 7,
+     "surah": 1,
+     "ayah": 2,
+     "position": 2,
+     "kind": "word",
+     "text": "لِلَّهِ",
+     "glyph": "ﭗ"
+    },
+    {
+     "id": 8,
+     "surah": 1,
+     "ayah": 2,
+     "position": 3,
+     "kind": "word",
+     "text": "رَبِّ",
+     "glyph": "ﭘ"
+    },
+    {
+     "id": 9,
+     "surah": 1,
+     "ayah": 2,
+     "position": 4,
+     "kind": "word",
+     "text": "ٱلْعَـٰلَمِينَ",
+     "glyph": "ﭙ"
+    },
+    {
+     "id": 10,
+     "surah": 1,
+     "ayah": 2,
+     "position": 5,
+     "kind": "end",
+     "text": "٢",
+     "glyph": "ﭚ"
+    }
+   ]
+  },
+  {
+   "number": 4,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 11,
+     "surah": 1,
+     "ayah": 3,
+     "position": 1,
+     "kind": "word",
+     "text": "ٱلرَّحْمَـٰنِ",
+     "glyph": "ﭛ"
+    },
+    {
+     "id": 12,
+     "surah": 1,
+     "ayah": 3,
+     "position": 2,
+     "kind": "word",
+     "text": "ٱلرَّحِيمِ",
+     "glyph": "ﭜ"
+    },
+    {
+     "id": 13,
+     "surah": 1,
+     "ayah": 3,
+     "position": 3,
+     "kind": "end",
+     "text": "٣",
+     "glyph": "ﭝ"
+    },
+    {
+     "id": 14,
+     "surah": 1,
+     "ayah": 4,
+     "position": 1,
+     "kind": "word",
+     "text": "مَـٰلِكِ",
+     "glyph": "ﭞ"
+    },
+    {
+     "id": 15,
+     "surah": 1,
+     "ayah": 4,
+     "position": 2,
+     "kind": "word",
+     "text": "يَوْمِ",
+     "glyph": "ﭟ"
+    },
+    {
+     "id": 16,
+     "surah": 1,
+     "ayah": 4,
+     "position": 3,
+     "kind": "word",
+     "text": "ٱلدِّينِ",
+     "glyph": "ﭠ"
+    },
+    {
+     "id": 17,
+     "surah": 1,
+     "ayah": 4,
+     "position": 4,
+     "kind": "end",
+     "text": "٤",
+     "glyph": "ﭡ"
+    }
+   ]
+  },
+  {
+   "number": 5,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 18,
+     "surah": 1,
+     "ayah": 5,
+     "position": 1,
+     "kind": "word",
+     "text": "إِيَّاكَ",
+     "glyph": "ﭢ"
+    },
+    {
+     "id": 19,
+     "surah": 1,
+     "ayah": 5,
+     "position": 2,
+     "kind": "word",
+     "text": "نَعْبُدُ",
+     "glyph": "ﭣ"
+    },
+    {
+     "id": 20,
+     "surah": 1,
+     "ayah": 5,
+     "position": 3,
+     "kind": "word",
+     "text": "وَإِيَّاكَ",
+     "glyph": "ﭤ"
+    },
+    {
+     "id": 21,
+     "surah": 1,
+     "ayah": 5,
+     "position": 4,
+     "kind": "word",
+     "text": "نَسْتَعِينُ",
+     "glyph": "ﭥ"
+    },
+    {
+     "id": 22,
+     "surah": 1,
+     "ayah": 5,
+     "position": 5,
+     "kind": "end",
+     "text": "٥",
+     "glyph": "ﭦ"
+    },
+    {
+     "id": 23,
+     "surah": 1,
+     "ayah": 6,
+     "position": 1,
+     "kind": "word",
+     "text": "ٱهْدِنَا",
+     "glyph": "ﭧ"
+    }
+   ]
+  },
+  {
+   "number": 6,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 24,
+     "surah": 1,
+     "ayah": 6,
+     "position": 2,
+     "kind": "word",
+     "text": "ٱلصِّرَٰطَ",
+     "glyph": "ﭨ"
+    },
+    {
+     "id": 25,
+     "surah": 1,
+     "ayah": 6,
+     "position": 3,
+     "kind": "word",
+     "text": "ٱلْمُسْتَقِيمَ",
+     "glyph": "ﭩ"
+    },
+    {
+     "id": 26,
+     "surah": 1,
+     "ayah": 6,
+     "position": 4,
+     "kind": "end",
+     "text": "٦",
+     "glyph": "ﭪ"
+    },
+    {
+     "id": 27,
+     "surah": 1,
+     "ayah": 7,
+     "position": 1,
+     "kind": "word",
+     "text": "صِرَٰطَ",
+     "glyph": "ﭫ"
+    },
+    {
+     "id": 28,
+     "surah": 1,
+     "ayah": 7,
+     "position": 2,
+     "kind": "word",
+     "text": "ٱلَّذِينَ",
+     "glyph": "ﭬ"
+    },
+    {
+     "id": 29,
+     "surah": 1,
+     "ayah": 7,
+     "position": 3,
+     "kind": "word",
+     "text": "أَنْعَمْتَ",
+     "glyph": "ﭭ"
+    }
+   ]
+  },
+  {
+   "number": 7,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 30,
+     "surah": 1,
+     "ayah": 7,
+     "position": 4,
+     "kind": "word",
+     "text": "عَلَيْهِمْ",
+     "glyph": "ﭮ"
+    },
+    {
+     "id": 31,
+     "surah": 1,
+     "ayah": 7,
+     "position": 5,
+     "kind": "word",
+     "text": "غَيْرِ",
+     "glyph": "ﭯ"
+    },
+    {
+     "id": 32,
+     "surah": 1,
+     "ayah": 7,
+     "position": 6,
+     "kind": "word",
+     "text": "ٱلْمَغْضُوبِ",
+     "glyph": "ﭰ"
+    },
+    {
+     "id": 33,
+     "surah": 1,
+     "ayah": 7,
+     "position": 7,
+     "kind": "word",
+     "text": "عَلَيْهِمْ",
+     "glyph": "ﭱ"
+    }
+   ]
+  },
+  {
+   "number": 8,
+   "kind": "ayahs",
+   "centered": true,
+   "words": [
+    {
+     "id": 34,
+     "surah": 1,
+     "ayah": 7,
+     "position": 8,
+     "kind": "word",
+     "text": "وَلَا",
+     "glyph": "ﭲ"
+    },
+    {
+     "id": 35,
+     "surah": 1,
+     "ayah": 7,
+     "position": 9,
+     "kind": "word",
+     "text": "ٱلضَّآلِّينَ",
+     "glyph": "ﭳ"
+    },
+    {
+     "id": 36,
+     "surah": 1,
+     "ayah": 7,
+     "position": 10,
+     "kind": "end",
+     "text": "٧",
+     "glyph": "ﭴ"
+    }
+   ]
+  }
+ ]
+}

@@ -6,3 +6,4 @@ license.workspace = true
 description = "Encoder for the kitty terminal graphics protocol"
 
 [dependencies]
+miniz_oxide = "0.8"
