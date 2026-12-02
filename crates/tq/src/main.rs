@@ -22,7 +22,7 @@ use tq::demo::{DemoRenderer, DemoStore};
 use tq::doctor::{self, Check};
 use tq::gfx::{self, Selection, TermEnv};
 use tq::probe::{self, Probe};
-use tq::{persist, text};
+use tq::{persist, setup, text};
 
 /// The data layer and the renderer the app runs on.
 struct Backends {
@@ -62,14 +62,33 @@ fn open_backends(args: &Args) -> Result<Backends> {
     }
     let store = tq_data::Store::open(&database)
         .with_context(|| format!("cannot open {}", database.display()))?;
+    ensure_fallback_font(&dir);
+    // Without its page fonts a page is drawn with the fallback font: it
+    // reads correctly but is not the mushaf's own hand or line breaks.
+    let (have, total) = setup::page_fonts_present(&dir);
+    let note = (have < total).then(|| format!("{have} of {total} page fonts found: run `tq setup`"));
     let renderer = tq_render::Renderer::new(tq_render::FontConfig::from_data_dir(&dir));
     Ok(Backends {
         store: Box::new(store),
         renderer: Box::new(renderer),
         demo: false,
-        note: None,
+        note,
         database: Some(database),
     })
+}
+
+/// Amiri Quran (SIL OFL 1.1) travels inside the binary, so there is always a
+/// font that can draw the text. It is written to the data directory once;
+/// failing to write it is not an error, the page fonts may be there anyway.
+fn ensure_fallback_font(dir: &std::path::Path) {
+    const FONT: &[u8] = include_bytes!("../assets/AmiriQuran.ttf");
+    const LICENCE: &[u8] = include_bytes!("../assets/AmiriQuran-OFL.txt");
+    let open = dir.join("fonts").join("open");
+    let font = open.join("AmiriQuran.ttf");
+    if !font.is_file() && std::fs::create_dir_all(&open).is_ok() {
+        let _ = std::fs::write(&font, FONT);
+        let _ = std::fs::write(open.join("AmiriQuran-OFL.txt"), LICENCE);
+    }
 }
 
 /// Cell size in device pixels, when the terminal reports its pixel size.
@@ -119,6 +138,7 @@ fn doctor_report(
         cell_px: if tty { cell_px(probe.cell_px) } else { None },
         stdout_is_tty: tty,
         probe,
+        page_fonts: database.filter(|p| p.is_file() && !demo).and_then(|p| p.parent()).map(setup::page_fonts_present),
         selection,
         store,
         demo,
@@ -155,6 +175,15 @@ fn restore_terminal() {
 }
 
 fn run(args: Args) -> Result<()> {
+    if args.action == Action::Setup {
+        let mut out = io::stdout();
+        let live = out.is_terminal();
+        let ok = setup::run(&cli::data_dir(), &setup::Http::new(), &mut out, live)?;
+        if !ok {
+            std::process::exit(1);
+        }
+        return Ok(());
+    }
     let backends = open_backends(&args)?;
     let mut env = TermEnv::from_env();
     // Ask the terminal itself; its answer outranks the environment.
@@ -307,7 +336,7 @@ fn main() {
     match args.action {
         Action::Help => println!("{}", cli::USAGE),
         Action::Version => println!("tq {}", env!("CARGO_PKG_VERSION")),
-        Action::Read | Action::Doctor => {
+        Action::Read | Action::Doctor | Action::Setup => {
             if let Err(e) = run(args) {
                 eprintln!("tq: {e:#}");
                 std::process::exit(1);

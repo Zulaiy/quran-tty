@@ -50,6 +50,8 @@ pub struct Facts<'a> {
     pub data_note: Option<String>,
     /// The database file looked for, and whether it exists.
     pub database: Option<(&'a Path, bool)>,
+    /// Page fonts on disk, out of how many (real data only).
+    pub page_fonts: Option<(usize, usize)>,
     pub state_file: Option<&'a Path>,
 }
 
@@ -121,6 +123,17 @@ pub fn run(f: &Facts) -> Vec<Check> {
     if let Some(note) = &f.data_note {
         out.push(check(Mark::Warn, "data source", note.clone()));
     }
+    match f.page_fonts {
+        Some((have, total)) if have == total => {
+            out.push(check(Mark::Ok, "page fonts", format!("{have} of {total}")));
+        }
+        Some((have, total)) => out.push(check(
+            Mark::Warn,
+            "page fonts",
+            format!("{have} of {total}; run `tq setup` (missing pages use the fallback font)"),
+        )),
+        None => {}
+    }
     if let Some((path, exists)) = f.database {
         out.push(if exists {
             check(Mark::Ok, "database", format!("{} (found)", path.display()))
@@ -170,6 +183,7 @@ mod tests {
             size: Some((160, 45)),
             cell_px: None,
             probe: Probe::default(),
+            page_fonts: None,
             stdout_is_tty: true,
             selection: &selection,
             store: &store,
@@ -208,6 +222,7 @@ mod tests {
             size: None,
             cell_px: Some((10, 22)),
             probe: Probe::default(),
+            page_fonts: None,
             stdout_is_tty: false,
             selection: &selection,
             store: &store,

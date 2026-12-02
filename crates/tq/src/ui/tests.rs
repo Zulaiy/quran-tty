@@ -664,6 +664,7 @@ fn marks_and_doctor_overlays() {
         size: Some((160, 45)),
         cell_px: Some((10, 22)),
         probe: Default::default(),
+        page_fonts: None,
         stdout_is_tty: true,
         selection: &selection,
         store: &DemoStore::new(),

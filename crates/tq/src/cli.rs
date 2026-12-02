@@ -1,7 +1,7 @@
 //! Command line: `tq`, `tq 2:255`, `tq --page 42`, `tq --gfx kitty|blocks|text`,
 //! `tq --demo`, `tq doctor`.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use tq_core::AyahRef;
 
@@ -16,6 +16,7 @@ USAGE
     tq                 open where you left off
     tq 2:255           open at an ayah
     tq --page 42       open at a mushaf page
+    tq setup           fetch the mushaf page fonts (once)
     tq doctor          check this terminal and the data
 
 OPTIONS
@@ -32,6 +33,7 @@ pub enum Action {
     #[default]
     Read,
     Doctor,
+    Setup,
     Help,
     Version,
 }
@@ -74,6 +76,7 @@ where
             "-h" | "--help" | "help" => out.action = Action::Help,
             "-V" | "--version" => out.action = Action::Version,
             "doctor" => out.action = Action::Doctor,
+            "setup" => out.action = Action::Setup,
             "--demo" => out.demo = true,
             "--page" | "-p" => {
                 let v = value(name, inline, &mut it)?;
@@ -101,8 +104,9 @@ where
 
 /// Where the data lives: `$TQ_DATA_DIR`, else `./data`, else the platform
 /// data directory (`~/.local/share/tq`, `%APPDATA%\tq`). The first candidate
-/// that holds `tq.db` wins; with none, the first candidate is returned so
-/// messages can name a concrete path.
+/// that holds `tq.db` wins. With none: `$TQ_DATA_DIR` if set, else `./data`
+/// if that directory exists, else the platform directory, which is where
+/// `tq setup` then puts things.
 pub fn data_dir() -> PathBuf {
     let var = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     let mut candidates: Vec<PathBuf> = Vec::new();
@@ -123,7 +127,11 @@ pub fn data_dir() -> PathBuf {
         .iter()
         .find(|d| d.join("tq.db").is_file())
         .cloned()
-        .unwrap_or_else(|| candidates.swap_remove(0))
+        .unwrap_or_else(|| {
+            let explicit = var("TQ_DATA_DIR").is_some();
+            let fallback = candidates.iter().position(|d| explicit || d.is_dir() || d != Path::new("data"));
+            candidates.swap_remove(fallback.unwrap_or(0))
+        })
 }
 
 #[cfg(test)]
@@ -145,6 +153,7 @@ mod tests {
         assert_eq!(p(&["--gfx", "text"]).unwrap().gfx, Some(GfxKind::Text));
         assert!(p(&["--demo"]).unwrap().demo);
         assert_eq!(p(&["doctor"]).unwrap().action, Action::Doctor);
+        assert_eq!(p(&["setup"]).unwrap().action, Action::Setup);
         assert_eq!(p(&["--theme", "night"]).unwrap().theme, Some(PageTheme::Night));
         let all = p(&["--demo", "--gfx", "text", "1:5", "doctor"]).unwrap();
         assert_eq!(all, Args { action: Action::Doctor, start: Some(Start::Ayah(AyahRef::new(1, 5))), gfx: Some(GfxKind::Text), theme: None, demo: true });

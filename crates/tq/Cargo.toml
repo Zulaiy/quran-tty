@@ -23,6 +23,8 @@ tq-kitty.workspace = true
 # always agree on a version. Both are pure Rust and build on Windows.
 ratatui = { version = "0.29", default-features = false, features = ["crossterm"] }
 unicode-width = "0.2"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier", "gzip"] }
+sha2 = "0.10"
 
 # Reading the terminal's replies to the startup probe (poll + read on stdin).
 [target.'cfg(unix)'.dependencies]

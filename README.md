@@ -12,40 +12,39 @@ one.
 
 ## Get it running
 
-You need Rust (stable), Python 3, and a terminal that supports kitty graphics:
-kitty, WezTerm, Ghostty or Konsole. On Windows use WezTerm, natively or with
-WSL.
+You need Rust (stable) and a terminal that supports kitty graphics: kitty,
+WezTerm, Ghostty or Konsole. On Windows use WezTerm, natively or with WSL.
 
 ```sh
-# 1. Fetch the data (about 2.5 minutes, about 115 MB, into ./data)
-python3 -I scripts/fetch_extras.py
-python3 -I scripts/build_db.py all
+# 1. Fetch the mushaf page fonts (once; about 10 seconds, 93 MB)
+cargo run --release -p tq -- setup
 
-# 2. Run
+# 2. Read
 cargo run --release -p tq
 ```
 
-On Windows write `python` instead of `python3`.
-
-`cargo run --release -p tq -- doctor` reports what tq found: terminal, cell
-size, which renderer it chose and why, and whether the data is in place.
-
-If the page shows as coarse coloured blocks, tq did not recognise the terminal
-(this is expected inside WSL, where the terminal's environment variables do
-not reach the shell). Ask for kitty graphics outright:
+`tq setup` needs `data/tq.db`. If your copy of the project came without it,
+build it first (Python 3, about 2.5 minutes):
 
 ```sh
-cargo run --release -p tq -- --gfx kitty
+python3 -I scripts/fetch_extras.py
+python3 -I scripts/build_db.py all
 ```
 
-If the page looks soft or the wrong size, the terminal did not report its
-pixel size (always the case on native Windows). Tell tq the size of one cell
-in pixels:
+tq works before `setup` too: it draws with the built-in Amiri Quran font and
+says so. The page fonts are what make each page match the printed mushaf.
 
-```sh
-TQ_CELL_PX=10x22 cargo run --release -p tq -- --gfx kitty      # sh
-$env:TQ_CELL_PX="10x22"; cargo run --release -p tq -- --gfx kitty   # PowerShell
-```
+`cargo run --release -p tq -- doctor` reports what tq found: the terminal,
+what it answered when asked about kitty graphics, the cell size, which
+renderer was chosen and why, and whether the data and fonts are in place.
+
+At startup tq asks the terminal itself whether it supports kitty graphics and
+how big a cell is, so this normally needs no flags. Two overrides exist:
+
+- `--gfx kitty|blocks|text` picks the renderer yourself.
+- `TQ_CELL_PX=10x22` sets the size of one cell in pixels. Use it if the page
+  looks soft or the wrong size. Native Windows needs this for now, because tq
+  cannot yet read the terminal's answers there (WSL can).
 
 ## Using it
 
@@ -96,7 +95,8 @@ the original sources to your machine:
 - Words, glosses and transliteration: the quran.com API.
 - Arabic text check: Tanzil (CC BY 3.0).
 - Translation: Pickthall, 1930.
-- Fallback font: Amiri Quran (SIL OFL 1.1).
+- Fallback font: Amiri Quran (SIL OFL 1.1). This one is in the repository
+  (`crates/tq/assets/`) and inside the binary.
 
 `data/SOURCES.md` (written by the build) lists every source. Several of these
 carry no clear licence for redistribution; sort that out before publishing a
@@ -112,3 +112,5 @@ python3 scripts/kitty_shot.py target/release/tq 160x48 '<shot>q' out/shot.png 18
 
 The last command runs tq in a pretend kitty terminal, decodes the images it
 sends, and writes what the screen would show. It needs `pyte` and `Pillow`.
+`SHOT_TERMINAL=plain|wsl|silent` makes the pretend terminal behave like other
+kinds, to check how tq detects them.
