@@ -58,6 +58,10 @@ cargo install --path crates/quran-tty
 qtty
 ```
 
+With make, the same steps have names: `make setup` builds the database and
+fetches the fonts, `make run` reads, `make check` runs the tests and clippy,
+and `make` on its own lists the rest.
+
 `qtty setup` needs `data/quran-tty.db`. If your copy of the project came without it,
 build it first (Python 3, about 2.5 minutes):
 
