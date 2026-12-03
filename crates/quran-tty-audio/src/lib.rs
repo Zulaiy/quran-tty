@@ -46,6 +46,11 @@ pub trait Player {
 
     /// The file played to its end (and was not stopped or paused).
     fn finished(&mut self) -> bool;
+
+    /// Play faster or slower (1.0 is as recorded). Takes effect at once,
+    /// and for every file after. [`Player::position`] stays a position in
+    /// the file.
+    fn set_speed(&mut self, speed: f32) -> Result<()>;
 }
 
 /// What [`open`] would use, without opening it.

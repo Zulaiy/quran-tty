@@ -68,6 +68,20 @@ pub fn parse_target(input: &str) -> Option<Target> {
     None
 }
 
+/// What `:set sharpen` asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sharpen {
+    /// This much, in tenths (`:set sharpen 0.7` is 7).
+    To(u8),
+    /// One step crisper or softer.
+    More,
+    Less,
+    /// Back to the default for this terminal.
+    Default,
+    /// Say how much it is now.
+    Show,
+}
+
 /// A `:` command.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Command {
@@ -78,6 +92,8 @@ pub enum Command {
     SetTheme(PageTheme),
     /// `:set pages ltr` makes `l` turn the page forward instead of `h`.
     SetPages { ltr: bool },
+    /// `:set sharpen …`: how much sixel pictures are sharpened.
+    SetSharpen(Sharpen),
     /// `:reciter` lists the reciters to choose from.
     Reciter,
     /// `:tafsir` lists the tafsirs to choose from.
@@ -88,6 +104,14 @@ pub enum Command {
     /// `:translation` opens the compare view; `:translation add` also opens
     /// the list of translations on offer.
     Translation { add: bool },
+    /// `:settings`, or `:set` alone: the settings page.
+    Settings,
+    /// `:home`: the home screen.
+    Home,
+    /// `:journey`: every page, and how often each was read.
+    Journey,
+    /// `:review`: the first ayah due for hifz review.
+    Review,
 }
 
 /// The commands the palette lists, with what they do.
@@ -100,13 +124,21 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("recite test", "test your memory from this ayah"),
     ("translation", "compare and choose translations"),
     ("translation add", "add a translation"),
+    ("settings", "every setting in one place"),
+    ("home", "the home screen"),
+    ("journey", "every page, and how often each was read"),
+    ("review", "the ayahs due for hifz review"),
     ("set gfx kitty", "pick a renderer"),
+    ("set gfx sixel", "pick a renderer"),
     ("set gfx blocks", "pick a renderer"),
     ("set gfx text", "pick a renderer"),
     ("set theme cream", "cream page"),
     ("set theme night", "night page"),
     ("set pages ltr", "l turns the page forward"),
     ("set pages rtl", "h turns the page forward"),
+    ("set sharpen more", "crisper sixel pages"),
+    ("set sharpen less", "softer sixel pages"),
+    ("set sharpen default", "sixel sharpening as it came"),
 ];
 
 /// `None`: not a command. `Some(Err(..))`: a command with a bad argument.
@@ -119,6 +151,10 @@ pub fn parse_command(input: &str) -> Option<Result<Command, String>> {
         "q" | "quit" | "q!" if rest.is_empty() => Some(Ok(Command::Quit)),
         "doctor" if rest.is_empty() => Some(Ok(Command::Doctor)),
         "help" if rest.is_empty() => Some(Ok(Command::Help)),
+        "settings" | "preferences" | "prefs" if rest.is_empty() => Some(Ok(Command::Settings)),
+        "home" if rest.is_empty() => Some(Ok(Command::Home)),
+        "journey" | "progress" if rest.is_empty() => Some(Ok(Command::Journey)),
+        "review" | "hifz" if rest.is_empty() => Some(Ok(Command::Review)),
         "reciter" | "reciters" if rest.is_empty() => Some(Ok(Command::Reciter)),
         "tafsir" | "tafsirs" if rest.is_empty() => Some(Ok(Command::Tafsir)),
         "recite" => Some(match rest.as_slice() {
@@ -132,9 +168,10 @@ pub fn parse_command(input: &str) -> Option<Result<Command, String>> {
             _ => Err("try :translation or :translation add".to_string()),
         }),
         "set" => Some(match rest.as_slice() {
+            [] => Ok(Command::Settings),
             ["gfx", v] => GfxKind::parse(v)
                 .map(Command::SetGfx)
-                .ok_or_else(|| format!("unknown renderer \"{v}\": kitty, blocks or text")),
+                .ok_or_else(|| format!("unknown renderer \"{v}\": kitty, sixel, blocks or text")),
             ["theme", v] => PageTheme::parse(v)
                 .map(Command::SetTheme)
                 .ok_or_else(|| format!("unknown theme \"{v}\": cream or night")),
@@ -143,10 +180,23 @@ pub fn parse_command(input: &str) -> Option<Result<Command, String>> {
                 "rtl" => Ok(Command::SetPages { ltr: false }),
                 _ => Err(format!("unknown page direction \"{v}\": ltr or rtl")),
             },
-            ["gfx"] => Err("set gfx kitty|blocks|text".to_string()),
+            ["sharpen"] => Ok(Command::SetSharpen(Sharpen::Show)),
+            ["sharpen", v] => match v.to_ascii_lowercase().as_str() {
+                "more" | "+" => Ok(Command::SetSharpen(Sharpen::More)),
+                "less" | "-" => Ok(Command::SetSharpen(Sharpen::Less)),
+                "default" | "auto" => Ok(Command::SetSharpen(Sharpen::Default)),
+                "off" => Ok(Command::SetSharpen(Sharpen::To(0))),
+                n => n
+                    .parse::<f32>()
+                    .ok()
+                    .filter(|a| (0.0..=crate::gfx::sixel::MAX_SHARPEN).contains(a))
+                    .map(|a| Command::SetSharpen(Sharpen::To((a * 10.0).round() as u8)))
+                    .ok_or_else(|| format!("sharpen is 0 to {}, more, less or default", crate::gfx::sixel::MAX_SHARPEN)),
+            },
+            ["gfx"] => Err("set gfx kitty|sixel|blocks|text".to_string()),
             ["theme"] => Err("set theme cream|night".to_string()),
             ["pages"] => Err("set pages ltr|rtl".to_string()),
-            _ => Err("set gfx … · set theme … · set pages …".to_string()),
+            _ => Err("set gfx … · set theme … · set pages … · set sharpen …".to_string()),
         }),
         _ => None,
     }
@@ -300,8 +350,17 @@ mod tests {
         assert_eq!(parse_command("set theme night"), Some(Ok(Command::SetTheme(PageTheme::Night))));
         assert_eq!(parse_command("set theme cream"), Some(Ok(Command::SetTheme(PageTheme::Cream))));
         assert_eq!(parse_command("set pages ltr"), Some(Ok(Command::SetPages { ltr: true })));
-        assert!(matches!(parse_command("set gfx sixel"), Some(Err(_))));
-        assert!(matches!(parse_command("set"), Some(Err(_))));
+        assert_eq!(parse_command("set gfx sixel"), Some(Ok(Command::SetGfx(GfxKind::Sixel))));
+        assert!(matches!(parse_command("set gfx iterm"), Some(Err(_))));
+        assert_eq!(parse_command("set sharpen 0.7"), Some(Ok(Command::SetSharpen(Sharpen::To(7)))));
+        assert_eq!(parse_command("set sharpen 1"), Some(Ok(Command::SetSharpen(Sharpen::To(10)))));
+        assert_eq!(parse_command("set sharpen off"), Some(Ok(Command::SetSharpen(Sharpen::To(0)))));
+        assert_eq!(parse_command("set sharpen more"), Some(Ok(Command::SetSharpen(Sharpen::More))));
+        assert_eq!(parse_command("set sharpen"), Some(Ok(Command::SetSharpen(Sharpen::Show))));
+        assert!(matches!(parse_command("set sharpen 9"), Some(Err(_))));
+        assert!(matches!(parse_command("set sharpen lots"), Some(Err(_))));
+        assert_eq!(parse_command("set"), Some(Ok(Command::Settings)));
+        assert_eq!(parse_command("settings"), Some(Ok(Command::Settings)));
         assert!(matches!(parse_command("set theme"), Some(Err(_))));
         assert_eq!(parse_command("qaf"), None);
         assert_eq!(parse_command("kahf"), None);

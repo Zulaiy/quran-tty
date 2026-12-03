@@ -20,24 +20,37 @@ use crate::gfx::{GfxKind, Graphics, ImageLayer, ImageRequest};
 use crate::history::History;
 use crate::jump::{Command, Target};
 use crate::persist::Saved;
+use crate::progress::Progress;
 use crate::theme::PageTheme;
 use crate::translations::CatalogueItem;
 
 pub(crate) mod palette;
 mod compare;
+mod hifz;
+mod home;
+mod journey;
+mod lens;
 mod listen;
+mod mouse;
 mod recite;
 mod tafsir;
 mod search;
+mod settings;
 #[cfg(test)]
 pub(crate) mod tests;
 
 pub use compare::{Catalogue, CatalogueStatus};
-pub use listen::{Listen, PlayState, Reciters, Repeat};
+pub use hifz::{Cover, Hifz, HintLevel};
+pub use home::{HomeRow, HomeState, HomeTab};
+pub use journey::JourneyState;
+pub use lens::{LensPlaces, LENS_PLACES};
+pub use listen::{speed_name, Listen, PlayState, Reciters, Repeat, SPEEDS};
 pub use recite::{Mistake, Recite, ReciteState};
 pub use tafsir::{Tafsir, TafsirLayout, TafsirSources, TafsirStatus};
 pub use palette::{Action, Palette, PaletteRow, Section};
 pub use search::SearchState;
+pub use mouse::{hint_key, Hit};
+pub use settings::{Control, Field, SettingClick, Settings, FIELDS};
 
 /// Smallest and largest Arabic size step (`-` / `+`).
 pub const SCALE_MIN: i8 = -3;
@@ -60,6 +73,10 @@ pub enum Mode {
     Compare,
     /// One ayah and a commentary on it (chip: TAFSIR).
     Tafsir,
+    /// Where qtty opens: carry on, find a place, reach the rest (chip: HOME).
+    Home,
+    /// Every page, shaded by how often it was read (chip: JOURNEY).
+    Journey,
 }
 
 /// A popup drawn over the screen. It takes all keys while open.
@@ -76,6 +93,8 @@ pub enum Overlay {
     Reciters(Reciters),
     /// Tafsirs to choose from.
     TafsirSources(TafsirSources),
+    /// Every setting in one place (`,`).
+    Settings(Settings),
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -134,6 +153,8 @@ pub enum Effect {
     /// Fetch the tafsirs on offer; answer with
     /// [`App::tafsir_sources_loaded`].
     FetchTafsirSources,
+    /// Play faster or slower, in hundredths (100 is as recorded).
+    SetSpeed(u16),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -158,6 +179,10 @@ pub struct AppOptions {
     pub theme: Option<PageTheme>,
     /// Shown once at startup (for example "demo data").
     pub notice: Option<String>,
+    /// Open on the home screen.
+    pub home: bool,
+    /// Days since 1970-01-01, for the reading goal and hifz reviews.
+    pub today: u32,
 }
 
 pub struct App {
@@ -183,6 +208,10 @@ pub struct App {
     pub scale: i8,
     /// `:set pages ltr`: `l` (not `h`) turns the page forward.
     pub pages_ltr: bool,
+    /// `z`: the reader shows the page alone, as large as the window allows.
+    pub page_only: bool,
+    /// `:set sharpen`, in tenths; `None` leaves the backend's default.
+    pub sharpen: Option<u8>,
     pub count: Option<u32>,
     pub pending: Pending,
     pub search: SearchState,
@@ -224,6 +253,33 @@ pub struct App {
     /// Image requests of the frame being drawn (overlay backends).
     pub(crate) images: Vec<ImageRequest>,
     pub(crate) layer: ImageLayer,
+
+    // The mouse.
+    /// Clickable regions of the last frame, bottom to top.
+    pub(crate) hits: Vec<(ratatui::layout::Rect, Hit)>,
+    /// Where the open popup is, if one is.
+    pub(crate) popup: Option<ratatui::layout::Rect>,
+    /// The settings page, while a list opened from it covers it.
+    pub(crate) settings_back: Option<Settings>,
+
+    /// Pages read, the daily goal, recent surahs, what is memorised.
+    pub progress: Progress,
+    /// Days since 1970-01-01.
+    pub today: u32,
+    /// Open on the home screen rather than the last page.
+    pub start_home: bool,
+    /// The page-only view shows two facing pages.
+    pub spread: bool,
+    /// Playback speed, in hundredths.
+    pub speed: u16,
+    pub home: HomeState,
+    pub journey: JourneyState,
+    /// Juz number, first page and last page (built when first needed).
+    pub(crate) juz_cache: Option<Rc<Vec<(u8, PageNo, PageNo)>>>,
+    pub hifz: Hifz,
+    /// The word lens is open on `word` of the selected ayah.
+    pub lens: bool,
+    pub(crate) lens_cache: Option<Rc<LensPlaces>>,
 }
 
 impl App {
@@ -252,6 +308,8 @@ impl App {
             theme: opts.theme.or(opts.saved.theme).unwrap_or_default(),
             scale: opts.saved.scale.unwrap_or(0).clamp(SCALE_MIN, SCALE_MAX),
             pages_ltr: opts.saved.pages_ltr.unwrap_or(false),
+            page_only: opts.saved.page_only.unwrap_or(false),
+            sharpen: opts.saved.sharpen,
             count: None,
             pending: Pending::None,
             search: SearchState::default(),
@@ -282,8 +340,33 @@ impl App {
             composed: HashMap::new(),
             images: Vec::new(),
             layer: ImageLayer::new(),
+            hits: Vec::new(),
+            popup: None,
+            settings_back: None,
+            progress: Progress {
+                read: opts.saved.read.clone(),
+                today: opts.saved.today.unwrap_or((0, 0)),
+                goal: opts.saved.goal.unwrap_or(crate::progress::DEFAULT_GOAL),
+                recent: opts.saved.recent.clone(),
+                hifz: opts.saved.hifz.clone(),
+            },
+            today: opts.today,
+            start_home: opts.saved.start_home.unwrap_or(true),
+            spread: opts.saved.spread.unwrap_or(false),
+            speed: opts.saved.speed.filter(|s| SPEEDS.contains(s)).unwrap_or(100),
+            home: HomeState::default(),
+            journey: JourneyState::default(),
+            juz_cache: None,
+            hifz: Hifz::default(),
+            lens: false,
+            lens_cache: None,
             surahs,
         };
+        app.gfx.set_sharpness(app.sharpen.map(|t| t as f32 / 10.0));
+        app.progress.fit(app.info.pages);
+        if app.speed != 100 {
+            app.effects.push(Effect::SetSpeed(app.speed));
+        }
         // The saved primary translation, if it is still installed.
         if let Some(id) = &opts.saved.translation {
             let _ = app.store.set_primary_translation(id);
@@ -293,6 +376,7 @@ impl App {
         if let Some(text) = opts.notice {
             app.message = Some(Message { text, error: false });
         }
+        let home = opts.home && opts.start.is_none();
         match opts.start {
             Some(Start::Ayah(at)) => {
                 if let Err(e) = app.goto(at) {
@@ -310,6 +394,9 @@ impl App {
                     let _ = app.goto(at);
                 }
             }
+        }
+        if home {
+            app.open_home();
         }
         Ok(app)
     }
@@ -345,11 +432,25 @@ impl App {
             theme: Some(self.theme),
             scale: Some(self.scale),
             pages_ltr: Some(self.pages_ltr),
+            page_only: Some(self.page_only),
+            sharpen: self.sharpen,
             translation: self.primary.clone(),
             hidden: self.hidden.iter().cloned().collect(),
             reciter: Some(self.listen.reciter.clone()),
             tafsir: Some(self.tafsir.source.clone()),
             marks: self.marks.clone(),
+            start_home: Some(self.start_home),
+            spread: Some(self.spread),
+            speed: Some(self.speed),
+            read: self.progress.read.clone(),
+            today: Some(self.progress.today).filter(|t| t.0 > 0),
+            goal: Some(self.progress.goal),
+            recent: {
+                let mut p = self.progress.clone();
+                p.visit(self.cur);
+                p.recent
+            },
+            hifz: self.progress.hifz.clone(),
         }
     }
 
@@ -362,6 +463,9 @@ impl App {
             (Overlay::Catalogue(_), _) => "quran-tty — add a translation".to_string(),
             (Overlay::Reciters(_), _) => "quran-tty — reciters".to_string(),
             (Overlay::TafsirSources(_), _) => "quran-tty — choose a tafsir".to_string(),
+            (Overlay::Settings(_), _) => "quran-tty — settings".to_string(),
+            (_, Mode::Home) => "quran-tty".to_string(),
+            (_, Mode::Journey) => "quran-tty — journey".to_string(),
             (_, Mode::Tafsir) => format!("quran-tty — {} {} · tafsir", self.surah_name(self.cur.surah), self.cur),
             (_, Mode::Search) => "quran-tty — search".to_string(),
             (_, Mode::Compare) => format!("quran-tty — {} {} · compare", self.surah_name(self.cur.surah), self.cur),
@@ -374,6 +478,33 @@ impl App {
 
     // -- graphics --------------------------------------------------------------
 
+    /// `:set sharpen`: change how much sixel pictures are sharpened, and
+    /// send them again so the change shows at once.
+    fn set_sharpen(&mut self, how: crate::jump::Sharpen) {
+        use crate::jump::Sharpen;
+        let Some(now) = self.gfx.sharpness() else {
+            self.say(format!("sharpening is for sixel pages; the renderer is {}", self.gfx.name()));
+            return;
+        };
+        let tenths = (now * 10.0).round() as i32;
+        let max = (crate::gfx::sixel::MAX_SHARPEN * 10.0) as i32;
+        self.sharpen = match how {
+            Sharpen::Show => {
+                self.say(format!("sharpen {:.1} · :set sharpen more, less, default or a number", now));
+                return;
+            }
+            Sharpen::To(t) => Some(t),
+            Sharpen::More => Some((tenths + 2).clamp(0, max) as u8),
+            Sharpen::Less => Some((tenths - 2).clamp(0, max) as u8),
+            Sharpen::Default => None,
+        };
+        self.gfx.set_sharpness(self.sharpen.map(|t| t as f32 / 10.0));
+        self.layer.invalidate();
+        let after = self.gfx.sharpness().unwrap_or(0.0);
+        let note = if self.sharpen.is_none() { " (the default)" } else { "" };
+        self.say(format!("sharpen {after:.1}{note}"));
+    }
+
     pub fn gfx(&self) -> &dyn Graphics {
         self.gfx.as_ref()
     }
@@ -382,6 +513,7 @@ impl App {
     /// ([`App::hide_images`]) and clears the terminal afterwards.
     pub fn set_gfx(&mut self, gfx: Box<dyn Graphics>) {
         self.gfx = gfx;
+        self.gfx.set_sharpness(self.sharpen.map(|t| t as f32 / 10.0));
         self.cache.clear();
         self.composed.clear();
         self.layer.invalidate();
@@ -765,6 +897,10 @@ impl App {
                 }
             }
             Command::Help => self.overlay = Overlay::Help(HelpState::default()),
+            Command::Settings => self.open_settings(),
+            Command::Home => self.open_home(),
+            Command::Journey => self.open_journey(),
+            Command::Review => self.start_review(),
             Command::SetGfx(kind) => self.effects.push(Effect::SetGfx(*kind)),
             Command::SetTheme(t) => {
                 self.theme = *t;
@@ -774,6 +910,7 @@ impl App {
                 self.pages_ltr = *ltr;
                 self.say(if *ltr { "l turns the page forward" } else { "h turns the page forward" });
             }
+            Command::SetSharpen(how) => self.set_sharpen(*how),
         }
     }
 
@@ -831,17 +968,46 @@ impl App {
     pub fn handle(&mut self, event: &Event) {
         match event {
             Event::Key(key) if key.kind != KeyEventKind::Release => self.key(*key),
+            Event::Mouse(m) => self.mouse(*m),
             Event::Resize(..) => self.invalidate_images(),
             _ => {}
         }
     }
 
     pub fn key(&mut self, key: KeyEvent) {
+        let before = (self.page, self.mode);
         self.key_inner(key);
+        self.after_move(before);
         // Recitation follows the reader to another ayah.
         self.follow_selection();
         // So does the tafsir on screen.
         self.tafsir_follow();
+    }
+
+    /// After a key or a click: count pages read through, remember the
+    /// surah, and start a new ayah hidden in hifz.
+    pub(crate) fn after_move(&mut self, (page, mode): (PageNo, Mode)) {
+        let reading = matches!(self.mode, Mode::Reader | Mode::Study) && matches!(mode, Mode::Reader | Mode::Study);
+        // Turning to the next page (or spread) reads the one before.
+        let ahead = self.page as i64 - page as i64;
+        if reading && (ahead == 1 || (ahead == 2 && self.spread_on())) {
+            for p in page..self.page {
+                self.progress.page_read(p, self.today);
+            }
+            let today = self.progress.pages_today(self.today);
+            if today == self.progress.goal {
+                self.say(format!("{today} pages today: the daily goal is met"));
+            }
+        }
+        if matches!(self.mode, Mode::Reader | Mode::Study) {
+            self.progress.visit(self.cur);
+        }
+        self.hifz_follow();
+    }
+
+    /// Two facing pages are on screen.
+    pub fn spread_on(&self) -> bool {
+        self.spread && self.page_only && self.mode == Mode::Reader
     }
 
     fn key_inner(&mut self, key: KeyEvent) {
@@ -854,6 +1020,8 @@ impl App {
         let overlay = std::mem::replace(&mut self.overlay, Overlay::None);
         match overlay {
             Overlay::None => match self.mode {
+                Mode::Home => self.home_key(key),
+                Mode::Journey => self.journey_key(key),
                 Mode::Search => self.search_key(key),
                 Mode::Compare => self.compare_key(key),
                 Mode::Tafsir => self.tafsir_key(key),
@@ -887,7 +1055,22 @@ impl App {
                     self.overlay = Overlay::TafsirSources(s);
                 }
             }
+            Overlay::Settings(mut s) => {
+                if self.settings_key(&mut s, key) && matches!(self.overlay, Overlay::None) {
+                    self.overlay = Overlay::Settings(s);
+                }
+            }
         }
+        self.settings_return();
+    }
+
+    /// `Z`: two facing pages, or one.
+    pub(crate) fn toggle_spread(&mut self) {
+        self.spread = !self.spread || !self.page_only;
+        self.page_only = true;
+        self.mode = Mode::Reader;
+        self.effects.push(Effect::Save);
+        self.say(if self.spread { "two facing pages · Z for one, z for the panels" } else { "one page" });
     }
 
     fn unavailable(&mut self, what: &str) {
@@ -927,16 +1110,59 @@ impl App {
         let count = self.count.take();
         let n = count.unwrap_or(1) as i64;
         let forward = if self.pages_ltr { -1 } else { 1 };
+        // Two facing pages turn together.
+        let turn = if self.spread_on() { 2 } else { 1 };
+        let hifz = self.hifz.on() && self.mode == Mode::Reader;
         let result: Result<()> = match (key.code, ctrl) {
             (KeyCode::Char('o'), true) => self.go_back(),
             (KeyCode::Char('i'), true) | (KeyCode::Tab, _) => self.go_forward(),
             (_, true) => Ok(()),
             (KeyCode::Char('j') | KeyCode::Down, _) => self.step_ayah(n),
             (KeyCode::Char('k') | KeyCode::Up, _) => self.step_ayah(-n),
-            (KeyCode::Char('h') | KeyCode::Left, _) => self.turn_page(forward * n),
-            (KeyCode::Char('l') | KeyCode::Right, _) => self.turn_page(-forward * n),
-            (KeyCode::PageDown, _) => self.turn_page(n),
-            (KeyCode::PageUp, _) => self.turn_page(-n),
+            (KeyCode::Char('h') | KeyCode::Left, _) => self.turn_page(forward * n * turn),
+            (KeyCode::Char('l') | KeyCode::Right, _) => self.turn_page(-forward * n * turn),
+            (KeyCode::PageDown, _) => self.turn_page(n * turn),
+            (KeyCode::PageUp, _) => self.turn_page(-n * turn),
+            (KeyCode::Char(' '), _) if hifz => {
+                self.hifz_reveal(false);
+                Ok(())
+            }
+            (KeyCode::Char('x'), _) if hifz => {
+                self.hifz_reveal(true);
+                Ok(())
+            }
+            (KeyCode::Enter, _) if hifz => {
+                self.hifz_reveal_rest();
+                Ok(())
+            }
+            (KeyCode::Esc, _) if self.lens => {
+                self.close_lens();
+                Ok(())
+            }
+            (KeyCode::Esc, _) if hifz => {
+                self.cycle_hifz_off();
+                Ok(())
+            }
+            (KeyCode::Char('~'), _) => {
+                self.open_home();
+                Ok(())
+            }
+            (KeyCode::Char('J'), _) => {
+                self.open_journey();
+                Ok(())
+            }
+            (KeyCode::Char('Z'), _) => {
+                self.toggle_spread();
+                Ok(())
+            }
+            (KeyCode::Char('<'), _) => {
+                self.step_speed(-1);
+                Ok(())
+            }
+            (KeyCode::Char('>'), _) => {
+                self.step_speed(1);
+                Ok(())
+            }
             (KeyCode::Char('{'), _) => self.step_surah(-n),
             (KeyCode::Char('}'), _) => self.step_surah(n),
             (KeyCode::Char('g'), _) => {
@@ -964,10 +1190,8 @@ impl App {
             }
             (KeyCode::Char('w'), _) if self.mode == Mode::Study => self.step_word(n),
             (KeyCode::Char('b'), _) if self.mode == Mode::Study => self.step_word(-n),
-            (KeyCode::Char('w' | 'b'), _) => {
-                self.say("w and b move by word in study view (v)");
-                Ok(())
-            }
+            (KeyCode::Char('w'), _) => self.lens_step(n),
+            (KeyCode::Char('b'), _) => self.lens_step(-n),
             (KeyCode::Char('m'), _) => {
                 self.pending = Pending::Mark;
                 self.say(format!("mark {}: type a letter", self.cur));
@@ -1013,12 +1237,16 @@ impl App {
                 self.cycle_repeat();
                 Ok(())
             }
-            (KeyCode::Char('[' | ']'), _) => {
-                self.unavailable("changing the speed is");
+            (KeyCode::Char('['), _) => {
+                self.loop_start();
+                Ok(())
+            }
+            (KeyCode::Char(']'), _) => {
+                self.loop_end();
                 Ok(())
             }
             (KeyCode::Char('H'), _) => {
-                self.unavailable("hiding upcoming words is");
+                self.cycle_hifz();
                 Ok(())
             }
             (KeyCode::Char('t'), _) => {
@@ -1035,6 +1263,16 @@ impl App {
             }
             (KeyCode::Char('T'), _) => {
                 self.open_compare();
+                Ok(())
+            }
+            (KeyCode::Char(','), _) => {
+                self.open_settings();
+                Ok(())
+            }
+            (KeyCode::Char('z'), _) => {
+                self.page_only = !self.page_only;
+                self.mode = Mode::Reader;
+                self.say(if self.page_only { "page only: z brings the panels back" } else { "page and panels" });
                 Ok(())
             }
             _ => Ok(()),

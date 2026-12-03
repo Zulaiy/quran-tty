@@ -66,7 +66,15 @@ impl Graphics for Kitty {
         self.cell = if real.0 > 0 && real.1 > 0 { real } else { DEFAULT_CELL_PX };
     }
 
-    fn show(&mut self, mut out: &mut dyn Write, slot: u32, area: Rect, z: i32, bitmap: &Bitmap) -> io::Result<()> {
+    fn show(
+        &mut self,
+        mut out: &mut dyn Write,
+        slot: u32,
+        area: Rect,
+        z: i32,
+        bitmap: &Bitmap,
+        _backdrop: (u8, u8, u8),
+    ) -> io::Result<()> {
         if area.width == 0 || area.height == 0 || bitmap.width == 0 || bitmap.height == 0 {
             return self.hide(out, slot);
         }
@@ -139,7 +147,7 @@ mod tests {
         let bitmap = Bitmap::new(40, 60);
         let mut k = kitty();
         let mut out = Vec::new();
-        k.show(&mut out, 1, Rect::new(5, 2, 4, 3), 2, &bitmap).unwrap();
+        k.show(&mut out, 1, Rect::new(5, 2, 4, 3), 2, &bitmap, (0, 0, 0)).unwrap();
         let (a, b) = Kitty::image_ids(1);
         assert_eq!(
             controls(&out),
@@ -155,7 +163,7 @@ mod tests {
 
         // The next picture for the slot goes to the other id.
         let mut out = Vec::new();
-        k.show(&mut out, 1, Rect::new(5, 2, 4, 3), 2, &bitmap).unwrap();
+        k.show(&mut out, 1, Rect::new(5, 2, 4, 3), 2, &bitmap, (0, 0, 0)).unwrap();
         let c = controls(&out);
         assert!(c[0].starts_with(&format!("a=t,i={a},")), "{c:?}");
         assert_eq!(c[2], format!("a=d,d=I,i={b},q=2"));
@@ -166,7 +174,7 @@ mod tests {
         let bitmap = Bitmap::new(40, 60);
         let mut k = kitty();
         let mut out = Vec::new();
-        k.show(&mut out, 3, Rect::new(5, 2, 4, 3), 1, &bitmap).unwrap();
+        k.show(&mut out, 3, Rect::new(5, 2, 4, 3), 1, &bitmap, (0, 0, 0)).unwrap();
         let (a, b) = Kitty::image_ids(3);
         // The first picture of a slot lives under its second id.
         let mut out = Vec::new();
@@ -179,7 +187,7 @@ mod tests {
         assert!(out.len() < 100, "{} bytes", out.len());
 
         // After another picture the slot's data is under the first id.
-        k.show(&mut Vec::new(), 3, Rect::new(5, 1, 4, 3), 1, &bitmap).unwrap();
+        k.show(&mut Vec::new(), 3, Rect::new(5, 1, 4, 3), 1, &bitmap, (0, 0, 0)).unwrap();
         let mut out = Vec::new();
         k.move_to(&mut out, 3, Rect::new(5, 0, 4, 3), 1).unwrap();
         assert_eq!(controls(&out)[1], format!("a=p,i={a},c=4,r=3,z=1,C=1,q=2"));

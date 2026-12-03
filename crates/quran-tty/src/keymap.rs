@@ -33,6 +33,8 @@ pub const MOVE: KeyGroup = KeyGroup {
         k(":", "jump anywhere"),
         k("/", "search"),
         k("n  N", "next / previous match"),
+        k("z  Z", "page only / two facing"),
+        k("~  J", "home / journey map"),
     ],
 };
 
@@ -40,7 +42,7 @@ pub const READ: KeyGroup = KeyGroup {
     title: "READ & STUDY",
     keys: &[
         k("v", "page view ⇄ study view"),
-        k("w  b", "next / previous word"),
+        k("w  b", "word lens / next word"),
         k("T", "compare translations"),
         k("t", "tafsir (s: choose which)"),
         soon("*", "ayahs sharing this root"),
@@ -58,8 +60,9 @@ pub const LISTEN: KeyGroup = KeyGroup {
         k("space", "play / pause"),
         k("R", "repeat this ayah"),
         k("r", "recite yourself"),
-        soon("[  ]", "slower / faster"),
-        soon("H", "hide upcoming words"),
+        k("[  ]", "loop from / to here"),
+        k("<  >", "slower / faster"),
+        k("H", "hifz: hide the words"),
     ],
 };
 
@@ -69,7 +72,7 @@ pub const COMMANDS: KeyGroup = KeyGroup {
         k(":reciter", "choose a reciter"),
         k(":recite test", "test your memory"),
         k(":translation", "switch or add one"),
-        k(":set gfx", "pick a renderer"),
+        k(",", "settings"),
         k(":doctor", "check this terminal"),
         k(":q", "quit"),
     ],

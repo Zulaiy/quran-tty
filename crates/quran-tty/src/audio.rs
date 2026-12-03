@@ -33,6 +33,7 @@ pub struct Session {
     http: Http,
     player: Option<Box<dyn Player>>,
     timings: HashMap<(u32, u16), Rc<Vec<AyahAudio>>>,
+    speed: f32,
 }
 
 fn looks_like_mp3(data: &[u8]) -> bool {
@@ -60,7 +61,7 @@ fn fetch_audio(http: &dyn Fetch, audio: &AyahAudio, dest: &Path) -> Result<()> {
 
 impl Session {
     pub fn new(data_dir: &Path) -> Self {
-        Self { dir: data_dir.join("audio"), http: Http::new(), player: None, timings: HashMap::new() }
+        Self { dir: data_dir.join("audio"), http: Http::new(), player: None, timings: HashMap::new(), speed: 1.0 }
     }
 
     fn reciter_dir(&self, recitation: u32) -> PathBuf {
@@ -114,7 +115,9 @@ impl Session {
             .collect();
 
         if self.player.is_none() {
-            self.player = Some(quran_tty_audio::open()?);
+            let mut player = quran_tty_audio::open()?;
+            player.set_speed(self.speed)?;
+            self.player = Some(player);
         }
         let player = self.player.as_mut().expect("just opened");
         player.play(&file, Duration::ZERO)?;
@@ -131,6 +134,15 @@ impl Session {
             });
         }
         Ok(Started { segments: audio.segments.clone(), duration_s: audio.duration_s, player: name })
+    }
+
+    /// Faster or slower, from now on.
+    pub fn set_speed(&mut self, speed: f32) -> Result<()> {
+        self.speed = speed;
+        match &mut self.player {
+            Some(p) => p.set_speed(speed),
+            None => Ok(()),
+        }
     }
 
     pub fn pause(&mut self) {

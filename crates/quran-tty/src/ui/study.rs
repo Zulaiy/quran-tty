@@ -14,7 +14,7 @@ use super::chrome::{self, bold, fg, italic, put, put_center, put_fit, put_right,
 use super::image::{ink_extent, place_fitted, place_window, text_image, Image};
 use super::reader::position_label;
 use super::{gfx_label, slots, Chrome};
-use crate::app::App;
+use crate::app::{App, Hit};
 use crate::gfx::Paint;
 use crate::pixels::{self, cells_for, HAlign};
 use crate::text::wrap;
@@ -236,7 +236,7 @@ pub(super) fn draw_arabic(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect
 }
 
 /// A single word centred in `area`, as an image or as text.
-fn draw_word(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, word: &Word, size: f32, style: Style) {
+pub(super) fn draw_word(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, word: &Word, size: f32, style: Style) {
     if area.is_empty() {
         return;
     }
@@ -268,6 +268,7 @@ fn draw_row(app: &mut App, buf: &mut Buffer, area: Rect, plan: &RowPlan, row_slo
     }
     let bottom = area.y + h;
     let content = Rect::new(area.x + 10, area.y, area.width - 12, h);
+    app.hits.push((Rect::new(area.x, area.y, area.width, h), Hit::Ayah(plan.at)));
     let (text_fg, ref_style) = if plan.selected {
         chrome::fill(buf, Rect::new(area.x, area.y, area.width, h.min(plan.height() - 1)), Style::new().bg(theme::POP_BG));
         for y in area.y..area.y + h.min(plan.height() - 1) {
@@ -315,6 +316,7 @@ fn draw_row(app: &mut App, buf: &mut Buffer, area: Rect, plan: &RowPlan, row_slo
                 let col = (i - start) as u16;
                 let x = content.right() - (col + 1) * CARD_W - col * CARD_GAP;
                 let rect = Rect::new(x, y, CARD_W, card_h);
+                app.hits.push((rect, Hit::Word(i)));
                 let on = i == sel;
                 let (border, bg, gloss) = if on {
                     (theme::ACCENT, theme::POP_SEL, theme::ACCENT)

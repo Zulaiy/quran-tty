@@ -32,6 +32,18 @@ impl Program {
         }
     }
 
+    /// Arguments for a speed other than 1, before the others.
+    pub fn speed_args(self, speed: f32) -> Vec<String> {
+        if (speed - 1.0).abs() < 0.005 {
+            return Vec::new();
+        }
+        match self {
+            Program::Mpv => vec![format!("--speed={speed:.2}")],
+            // ffplay has no speed option; its tempo filter keeps the pitch.
+            Program::Ffplay => vec!["-af".into(), format!("atempo={speed:.2}")],
+        }
+    }
+
     /// Arguments that play `file` from `start` without a window or chatter.
     pub fn args(self, file: &Path, start: Duration) -> Vec<String> {
         let at = format!("{:.3}", start.as_secs_f64());
@@ -69,11 +81,12 @@ pub struct ExternalPlayer {
     base: Duration,
     started: Option<Instant>,
     paused_at: Option<Duration>,
+    speed: f32,
 }
 
 impl ExternalPlayer {
     pub fn new(program: Program, exe: PathBuf) -> Self {
-        Self { program, exe, child: None, file: None, base: Duration::ZERO, started: None, paused_at: None }
+        Self { program, exe, child: None, file: None, base: Duration::ZERO, started: None, paused_at: None, speed: 1.0 }
     }
 
     fn end_process(&mut self) {
@@ -93,6 +106,7 @@ impl Player for ExternalPlayer {
     fn play(&mut self, path: &Path, start: Duration) -> Result<()> {
         self.end_process();
         let child = Command::new(&self.exe)
+            .args(self.program.speed_args(self.speed))
             .args(self.program.args(path, start))
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -139,7 +153,7 @@ impl Player for ExternalPlayer {
             return Some(pos);
         }
         let run = self.started?.elapsed().saturating_sub(START_LATENCY);
-        Some(self.base + run)
+        Some(self.base + run.mul_f32(self.speed))
     }
 
     fn finished(&mut self) -> bool {
@@ -151,6 +165,20 @@ impl Player for ExternalPlayer {
             // which the caller sees as an instantly finished file).
             Some(child) => matches!(child.try_wait(), Ok(Some(_))),
             None => false,
+        }
+    }
+
+    fn set_speed(&mut self, speed: f32) -> Result<()> {
+        if (speed - self.speed).abs() < f32::EPSILON {
+            return Ok(());
+        }
+        // A running process cannot be told: start it again where it was.
+        let playing = self.child.is_some() && self.paused_at.is_none();
+        let at = self.position();
+        self.speed = speed;
+        match (playing, at, self.file.clone()) {
+            (true, Some(pos), Some(file)) => self.play(&file, pos),
+            _ => Ok(()),
         }
     }
 }
@@ -174,6 +202,9 @@ mod tests {
         assert_eq!(mpv.last().unwrap(), "/tmp/a b.mp3");
         // "--" before the file, so a name starting with a dash is not an option.
         assert_eq!(mpv[mpv.len() - 2], "--");
+        assert!(Program::Mpv.speed_args(1.0).is_empty());
+        assert_eq!(Program::Mpv.speed_args(0.85), vec!["--speed=0.85"]);
+        assert_eq!(Program::Ffplay.speed_args(1.5), vec!["-af", "atempo=1.50"]);
         let ff = Program::Ffplay.args(file, Duration::ZERO);
         assert_eq!(ff, vec!["-nodisp", "-autoexit", "-loglevel", "quiet", "-ss", "0.000", "-i", "/tmp/a b.mp3"]);
     }

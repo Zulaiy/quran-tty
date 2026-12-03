@@ -437,7 +437,7 @@ fn palette_empty_states_and_commands() {
     let buf = render(&mut app, 160, 45);
     dump("palette-empty", &buf);
     let r = rows(&buf);
-    assert_has(&r, "27 matches");
+    assert_has(&r, "35 matches");
     assert_has(&r, "SURAHS");
     assert_has(&r, "Yūsuf");
     assert_has(&r, "COMMANDS");
@@ -726,6 +726,30 @@ fn all_states(gfx: fn() -> Box<dyn Graphics>) -> Vec<(&'static str, App)> {
     let mut a = reader_app(gfx());
     keys(&mut a, "12g");
     out.push(("pending", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "~");
+    out.push(("home", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "~/zzzz");
+    out.push(("home-none", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "J");
+    out.push(("journey", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "Z");
+    out.push(("spread", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "H ");
+    out.push(("hifz", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "zH");
+    out.push(("hifz-page-only", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "w");
+    out.push(("lens", a));
+    let mut a = reader_app(gfx());
+    keys(&mut a, "[j]");
+    out.push(("loop", a));
     out
 }
 
@@ -1484,4 +1508,580 @@ fn the_tafsir_chooser_lists_languages() {
     let r = rows(&render(&mut app, 110, 32));
     assert_has(&r, "Fetching the list of reciters…");
     assert_eq!(app.tafsir.status, TafsirStatus::Loading);
+}
+
+// -- sixel --------------------------------------------------------------------
+
+fn sixel_app() -> App {
+    reader_app(Box::new(crate::gfx::sixel::Sixel::new(Some((10, 20)))))
+}
+
+fn draw_buf(app: &mut App, w: u16, h: u16) -> Buffer {
+    let mut buf = Buffer::empty(Rect::new(0, 0, w, h));
+    draw(app, buf.area, &mut buf);
+    buf
+}
+
+#[test]
+fn sixel_gets_one_opaque_page_and_its_cells_are_left_alone() {
+    let mut app = sixel_app();
+    let buf = draw_buf(&mut app, 160, 45);
+    // One picture: sixel cannot stack the paper and the ink.
+    let reqs = app.image_requests().to_vec();
+    assert_eq!(reqs.iter().map(|r| r.slot).collect::<Vec<_>>(), vec![slots::PAGE]);
+    let page = &reqs[0];
+    assert!(page.bitmap.data.chunks_exact(4).all(|p| p[3] == 255), "the page must be opaque");
+    // The frame does not write where the picture is, and writes all around it.
+    for y in 0..buf.area.height {
+        for x in 0..buf.area.width {
+            assert_eq!(buf[(x, y)].skip, page.area.contains((x, y).into()), "({x},{y})");
+        }
+    }
+    let mut out = Vec::new();
+    app.flush_images(&mut out).unwrap();
+    let text = String::from_utf8_lossy(&out);
+    let at = format!("\x1b[{};{}H\x1bP0;1;0q\"1;1;{};{}", page.area.y + 1, page.area.x + 1, page.area.width * 10, page.area.height * 20);
+    assert!(text.starts_with(&at), "{:?}", &text[..60.min(text.len())]);
+    assert_eq!(status_row(&rows(&buf)).trim_end().rsplit("  ").next().unwrap().trim(), "gfx sixel ✓");
+}
+
+#[test]
+fn a_sixel_picture_is_removed_by_repainting_its_cells() {
+    let mut app = sixel_app();
+    let mut terminal = Terminal::new(TestBackend::new(160, 45)).unwrap();
+    let mut out = Vec::new();
+    terminal.draw(|f| app.draw(f)).unwrap();
+    app.flush_images(&mut out).unwrap();
+    let page = app.image_requests()[0].area;
+    let mid = (page.x + page.width / 2, page.y + page.height / 2);
+    // The frame never wrote there: the picture is.
+    assert_eq!(terminal.backend().buffer()[mid].bg, Color::Reset);
+
+    // A popup withdraws the picture. Nothing is sent to remove it: the
+    // frame writes its cells, which is what erases a sixel picture.
+    keys(&mut app, ":");
+    terminal.draw(|f| app.draw(f)).unwrap();
+    let mut out = Vec::new();
+    app.flush_images(&mut out).unwrap();
+    assert!(out.is_empty(), "{}", String::from_utf8_lossy(&out));
+    for y in page.top()..page.bottom() {
+        for x in page.left()..page.right() {
+            assert_ne!(terminal.backend().buffer()[(x, y)].bg, Color::Reset, "({x},{y}) still shows the picture");
+        }
+    }
+
+    // Closed again: the picture comes back.
+    key(&mut app, KeyCode::Esc);
+    terminal.draw(|f| app.draw(f)).unwrap();
+    let mut out = Vec::new();
+    app.flush_images(&mut out).unwrap();
+    assert!(String::from_utf8_lossy(&out).contains("\x1bP0;1;0q"));
+}
+
+#[test]
+fn sixel_draws_every_screen_without_panicking() {
+    for (name, mut app) in all_states(|| Box::new(crate::gfx::sixel::Sixel::new(Some((10, 20))))) {
+        for (w, h) in SIZES {
+            let buf = draw_buf(&mut app, w, h);
+            // Images never overlap, so no cell is claimed twice, and none is
+            // under a popup.
+            let reqs = app.image_requests().to_vec();
+            for (i, a) in reqs.iter().enumerate() {
+                for b in &reqs[i + 1..] {
+                    assert!(!a.area.intersects(b.area), "{name} at {w}x{h}: {a:?} overlaps {b:?}");
+                }
+            }
+            if let Some(popup) = app.popup {
+                assert!(reqs.iter().all(|r| !r.area.intersects(popup)), "{name}");
+                assert!(!buf[(popup.x, popup.y)].skip, "{name}");
+            }
+            let mut out = Vec::new();
+            app.flush_images(&mut out).unwrap();
+        }
+    }
+}
+
+// -- mouse --------------------------------------------------------------------
+
+fn click(app: &mut App, x: u16, y: u16) {
+    use ratatui::crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+    app.handle(&Event::Mouse(MouseEvent { kind: MouseEventKind::Down(MouseButton::Left), column: x, row: y, modifiers: KeyModifiers::NONE }));
+}
+
+fn wheel(app: &mut App, down: bool) {
+    use ratatui::crossterm::event::{KeyModifiers, MouseEvent, MouseEventKind};
+    let kind = if down { MouseEventKind::ScrollDown } else { MouseEventKind::ScrollUp };
+    app.handle(&Event::Mouse(MouseEvent { kind, column: 0, row: 0, modifiers: KeyModifiers::NONE }));
+}
+
+#[test]
+fn clicking_a_hint_presses_its_key() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    let buf = render(&mut app, 160, 45);
+    let hint_y = buf.area.height - 2;
+    let (x, y) = find_all(&buf, "help").into_iter().find(|&(_, y)| y == hint_y).expect("a help hint");
+    click(&mut app, x, y);
+    assert!(matches!(app.overlay, Overlay::Help(_)));
+
+    // A pair such as j/k: each key where it is written.
+    let mut app = study_app(Box::new(HalfBlocks::new(None)));
+    let before = app.cur;
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find_all(&buf, "j/k").into_iter().find(|&(_, y)| y == hint_y).expect("a j/k hint");
+    click(&mut app, x, y);
+    assert_eq!(app.cur, AyahRef::new(before.surah, before.ayah + 1));
+    render(&mut app, 160, 45);
+    click(&mut app, x + 2, y);
+    assert_eq!(app.cur, before);
+}
+
+#[test]
+fn a_click_beside_a_popup_closes_it_and_nothing_behind_it_is_clickable() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, ":");
+    render(&mut app, 160, 45);
+    let popup = app.popup.expect("the palette is a popup");
+    // Inside: nothing happens (the surah list and the page are behind it).
+    click(&mut app, popup.x + 1, popup.y + 1);
+    assert!(matches!(app.overlay, Overlay::Palette(_)));
+    // Outside: closed.
+    click(&mut app, 0, 0);
+    assert!(matches!(app.overlay, Overlay::None));
+}
+
+#[test]
+fn the_wheel_moves_by_ayah() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    wheel(&mut app, true);
+    assert_eq!(app.cur, AyahRef::new(1, 6));
+    wheel(&mut app, false);
+    wheel(&mut app, false);
+    assert_eq!(app.cur, AyahRef::new(1, 4));
+}
+
+#[test]
+fn clicking_a_word_on_the_page_selects_its_ayah() {
+    for gfx in [
+        Box::new(HalfBlocks::new(None)) as Box<dyn Graphics>,
+        Box::new(Recorder::new((10, 20)).0),
+        Box::new(crate::gfx::sixel::Sixel::new(Some((10, 20)))),
+    ] {
+        let mut app = reader_app(gfx);
+        render(&mut app, 160, 45);
+        let page = app.page;
+        let (area, img, top, cell) = app
+            .hits
+            .iter()
+            .find_map(|(r, h)| match h {
+                crate::app::Hit::Page { img, top, cell } => Some((*r, img.clone(), *top, *cell)),
+                _ => None,
+            })
+            .expect("the page is clickable");
+        // A word of another ayah, clicked in its middle.
+        let word = img.words.iter().find(|w| w.at != app.cur && w.rect.w > 2 * cell.0 as u32).expect("another ayah");
+        let x = area.x + ((word.rect.x + word.rect.w / 2) / cell.0 as u32) as u16;
+        let y = area.y + ((word.rect.y + word.rect.h / 2 - top) / cell.1 as u32) as u16;
+        click(&mut app, x, y);
+        assert_eq!(app.cur, word.at, "{}", app.gfx().name());
+        assert_eq!(app.page, page, "the page stays");
+    }
+}
+
+#[test]
+fn clicking_in_study_view_selects_ayahs_and_words() {
+    let mut app = study_app(Box::new(HalfBlocks::new(None)));
+    let at = app.cur;
+    render(&mut app, 160, 45);
+    let words: Vec<(Rect, usize)> =
+        app.hits.iter().filter_map(|(r, h)| if let crate::app::Hit::Word(i) = h { Some((*r, *i)) } else { None }).collect();
+    let &(card, n) = words.iter().find(|(_, i)| *i > 0).expect("word cards");
+    click(&mut app, card.x + 1, card.y + 1);
+    assert_eq!((app.cur, app.word), (at, n));
+    // Another ayah's row.
+    let (row, other) = app
+        .hits
+        .iter()
+        .find_map(|(r, h)| match h {
+            crate::app::Hit::Ayah(a) if *a != at => Some((*r, *a)),
+            _ => None,
+        })
+        .expect("other rows");
+    click(&mut app, row.x + 1, row.y);
+    assert_eq!(app.cur, other);
+}
+
+#[test]
+fn clicking_a_surah_goes_there_and_can_be_undone() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    let buf = render(&mut app, 160, 45);
+    let name = &app.surahs[1].name_translit.clone();
+    let (x, y) = find(&buf, name).expect("the surah list");
+    click(&mut app, x, y);
+    assert_eq!(app.cur, AyahRef::new(app.surahs[1].number, 1));
+    // As a jump, ctrl-o comes back.
+    crate::app::tests::ctrl(&mut app, 'o');
+    assert_eq!(app.cur, AyahRef::new(1, 5));
+}
+
+#[test]
+fn page_only_gives_the_page_the_whole_window() {
+    let (mut app, _) = recorder_app();
+    render(&mut app, 146, 41);
+    let with_panels = app.image_requests()[0].area;
+    keys(&mut app, "z");
+    assert!(app.page_only);
+    let buf = render(&mut app, 146, 41);
+    let text = rows(&buf);
+    assert!(!has(&text, "SURAHS") && !has(&text, "TRANSLITERATION"), "{}", text.join("\n"));
+    let alone = app.image_requests()[0].area;
+    assert!(alone.height > with_panels.height, "{alone:?} vs {with_panels:?}");
+    assert!(hint_row(&text).contains("z brings the panels back"), "{:?}", hint_row(&text));
+    app.message = None;
+    let text = rows(&render(&mut app, 146, 41));
+    assert!(hint_row(&text).contains("z panels"), "{:?}", hint_row(&text));
+    // Zoomed, the page can now use the whole width.
+    for _ in 0..6 {
+        keys(&mut app, "+");
+    }
+    render(&mut app, 146, 41);
+    let zoomed = app.image_requests()[0].area;
+    assert!(zoomed.width > 100, "{zoomed:?}");
+    // It is remembered, and z again brings the panels back.
+    assert_eq!(app.saved().page_only, Some(true));
+    keys(&mut app, "z");
+    assert_has(&rows(&render(&mut app, 146, 41)), "SURAHS");
+    // Also in a small window, where the reader is otherwise the line view.
+    keys(&mut app, "z");
+    let text = rows(&render(&mut app, 80, 24));
+    assert!(!has(&text, "Thee do we serve"), "{}", text.join("\n"));
+}
+
+#[test]
+fn sixel_is_sharpened_only_for_windows_terminal() {
+    use crate::gfx::{select, GfxKind, TermEnv};
+    let plain = TermEnv { term: Some("xterm-256color".into()), sixel_query: true, ..Default::default() };
+    let wt = TermEnv { windows_terminal: true, ..plain.clone() };
+    let mut out_plain = Vec::new();
+    let mut out_wt = Vec::new();
+    let bitmap = quran_tty_core::Bitmap { width: 20, height: 20, data: (0..400).flat_map(|i| if i % 7 < 3 { [30, 30, 30, 255] } else { [240, 230, 210, 255] }).collect() };
+    for (env, out) in [(&plain, &mut out_plain), (&wt, &mut out_wt)] {
+        let (mut g, sel) = select(None, env, Some((10, 20)));
+        assert_eq!(sel.chosen, GfxKind::Sixel);
+        g.show(out, 1, Rect::new(0, 0, 2, 1), 1, &bitmap, (0, 0, 0)).unwrap();
+    }
+    assert_ne!(out_plain, out_wt, "Windows Terminal gets a sharpened picture");
+    // QURAN_TTY_SHARPEN=0 turns it off.
+    let mut out_off = Vec::new();
+    let (mut g, _) = select(None, &TermEnv { sharpen: Some(0.0), ..wt.clone() }, Some((10, 20)));
+    g.show(&mut out_off, 1, Rect::new(0, 0, 2, 1), 1, &bitmap, (0, 0, 0)).unwrap();
+    assert_eq!(out_off, out_plain);
+}
+
+#[test]
+fn sharpening_is_set_inside_the_app_and_shows_at_once() {
+    let wt = crate::gfx::TermEnv { windows_terminal: true, sixel_query: true, ..Default::default() };
+    let (gfx, _) = crate::gfx::select(None, &wt, Some((10, 20)));
+    let mut app = reader_app(gfx);
+    let mut first = Vec::new();
+    draw_buf(&mut app, 160, 45);
+    app.flush_images(&mut first).unwrap();
+    assert_eq!(app.gfx().sharpness(), Some(crate::gfx::sixel::SHARPEN_WINDOWS_TERMINAL));
+
+    let command = |app: &mut App, c: &str| {
+        keys(app, ":");
+        keys(app, c);
+        key(app, KeyCode::Enter);
+    };
+    command(&mut app, "set sharpen 1.5");
+    assert_eq!(app.message.as_ref().map(|m| m.text.as_str()), Some("sharpen 1.5"));
+    // The page goes out again, sharpened differently, with nothing else changed.
+    let mut again = Vec::new();
+    draw_buf(&mut app, 160, 45);
+    app.flush_images(&mut again).unwrap();
+    assert!(!again.is_empty() && again != first);
+    // Kept for next time, and applied to a new app (and a new backend).
+    assert_eq!(app.saved().sharpen, Some(15));
+    let saved = app.saved();
+    let (gfx, _) = crate::gfx::select(None, &wt, Some((10, 20)));
+    let next = App::new(Box::new(DemoStore::new()), Box::new(DemoRenderer::new()), gfx, AppOptions { saved, ..Default::default() }).unwrap();
+    assert_eq!(next.gfx().sharpness(), Some(1.5));
+
+    command(&mut app, "set sharpen less");
+    assert_eq!(app.gfx().sharpness(), Some(1.3));
+    command(&mut app, "set sharpen default");
+    assert_eq!((app.gfx().sharpness(), app.sharpen), (Some(crate::gfx::sixel::SHARPEN_WINDOWS_TERMINAL), None));
+
+    // Other renderers say it does not apply.
+    let mut blocks = reader_app(Box::new(HalfBlocks::new(None)));
+    command(&mut blocks, "set sharpen more");
+    assert!(blocks.message.as_ref().unwrap().text.contains("sixel"), "{:?}", blocks.message);
+}
+
+// -- settings page --------------------------------------------------------------
+
+#[test]
+fn the_settings_page_fits_every_size() {
+    for (w, h) in SIZES {
+        let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+        keys(&mut app, ",");
+        let buf = render(&mut app, w, h);
+        dump("settings", &buf);
+        assert!(find(&buf, "Settings").is_some(), "{w}x{h}");
+        assert!(find(&buf, "Page colour").is_some(), "{w}x{h}");
+        // The last field scrolls into view when selected.
+        for _ in 0..12 {
+            keys(&mut app, "j");
+        }
+        let buf = render(&mut app, w, h);
+        assert!(find(&buf, "Tafsir").is_some(), "{w}x{h}");
+        // An open list stays inside the page.
+        keys(&mut app, "k");
+        key(&mut app, KeyCode::Enter);
+        let buf = render(&mut app, w, h);
+        dump("settings-list", &buf);
+        // It opens upwards rather than cover the footer.
+        assert!(find(&buf, "j/k move").is_some() && find(&buf, "esc back").is_some(), "{w}x{h}");
+        assert!(find(&buf, "Demo B").is_some(), "{w}x{h}");
+    }
+}
+
+#[test]
+fn the_settings_page_is_clickable() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, ",");
+    let buf = render(&mut app, 160, 45);
+    // A button of a pair.
+    let (x, y) = find(&buf, "page only").unwrap();
+    click(&mut app, x, y);
+    assert!(app.page_only);
+    // A dropdown: open it, then pick from it.
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Cream").unwrap();
+    click(&mut app, x, y);
+    assert_eq!(settings_of(&app).open, Some(0));
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Night").unwrap();
+    click(&mut app, x, y);
+    assert_eq!(app.theme, crate::theme::PageTheme::Night);
+    assert_eq!(settings_of(&app).open, None);
+    // − and +.
+    let buf = render(&mut app, 160, 45);
+    let (_, y) = find(&buf, "Arabic size").unwrap();
+    let (x, _) = find_all(&buf, " + ").into_iter().find(|&(_, py)| py == y).unwrap();
+    click(&mut app, x + 1, y);
+    assert_eq!(app.scale, 1);
+    // A click on the page beside an open list closes only the list.
+    keys(&mut app, "k");
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Night").unwrap();
+    click(&mut app, x, y);
+    render(&mut app, 160, 45);
+    let popup = app.popup.unwrap();
+    click(&mut app, popup.x + 2, popup.bottom() - 2);
+    assert!(matches!(app.overlay, Overlay::Settings(_)));
+    assert_eq!(settings_of(&app).open, None);
+    // Beside the page: closed.
+    click(&mut app, 0, 0);
+    assert!(matches!(app.overlay, Overlay::None));
+}
+
+fn settings_of(app: &App) -> &crate::app::Settings {
+    match &app.overlay {
+        Overlay::Settings(s) => s,
+        _ => panic!("not on the settings page"),
+    }
+}
+
+
+// -- home, journey, spread, hifz, lens, listening ------------------------------
+
+#[test]
+fn the_home_screen_fits_every_size() {
+    for (w, h) in SIZES {
+        let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+        keys(&mut app, "~");
+        let buf = render(&mut app, w, h);
+        dump("home", &buf);
+        let r = rows(&buf);
+        assert!(status_row(&r).starts_with(" HOME "), "{w}x{h}: {:?}", status_row(&r));
+        assert_has(&r, "FIND");
+        assert_has(&r, "Al-Baqarah");
+        assert_has(&r, "Surahs");
+        assert!(hint_row(&r).contains("continue"), "{w}x{h}");
+        if w >= 110 {
+            assert_has(&r, "CONTINUE · c");
+            assert_has(&r, "Hifz review");
+        } else {
+            assert_has(&r, "c continue");
+        }
+        if w >= 160 {
+            assert_has(&r, "MARKS");
+            assert_has(&r, "THIS SETUP");
+        }
+    }
+}
+
+#[test]
+fn the_home_screen_is_clickable() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "~");
+    let buf = render(&mut app, 160, 45);
+    // A tab.
+    let (x, y) = find(&buf, "Juz").unwrap();
+    click(&mut app, x, y);
+    assert_eq!(app.home.tab, crate::app::HomeTab::Juz);
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Surahs").unwrap();
+    click(&mut app, x, y);
+    // A row: the first click selects, the second opens.
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Al-Baqarah").unwrap();
+    click(&mut app, x, y);
+    assert_eq!(app.mode, crate::app::Mode::Home);
+    render(&mut app, 160, 45);
+    click(&mut app, x, y);
+    assert_eq!((app.mode, app.cur), (crate::app::Mode::Reader, AyahRef::new(2, 1)));
+    // An action on the left.
+    keys(&mut app, "~");
+    let buf = render(&mut app, 160, 45);
+    let (x, y) = find(&buf, "Journey").unwrap();
+    click(&mut app, x, y);
+    assert_eq!(app.mode, crate::app::Mode::Journey);
+}
+
+#[test]
+fn the_journey_map_fits_every_size() {
+    for (w, h) in SIZES {
+        let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+        app.progress.page_read(1, 1);
+        app.progress.page_read(1, 1);
+        keys(&mut app, "J");
+        let buf = render(&mut app, w, h);
+        dump("journey", &buf);
+        let r = rows(&buf);
+        assert!(status_row(&r).starts_with(" JOURNEY "), "{w}x{h}: {:?}", status_row(&r));
+        assert_has(&r, "EVERY PAGE");
+        // The selected page stands out.
+        let (x, y) = find(&buf, "◆").expect("the selected page");
+        assert_eq!(buf[(x, y)].fg, theme::BRIGHT);
+        if w >= 160 {
+            assert_has(&r, "PAGE 1");
+            assert_has(&r, "read twice".replace("twice", "2 times").as_str());
+            assert_has(&r, "THIS KHATM");
+        }
+    }
+}
+
+#[test]
+fn a_click_on_the_journey_map_selects_then_opens_a_page() {
+    let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "J");
+    render(&mut app, 160, 45);
+    let (area, _) = app.hits.iter().find(|(_, h)| matches!(h, crate::app::Hit::JourneyPage(3))).cloned().unwrap();
+    click(&mut app, area.x, area.y);
+    assert_eq!(app.journey.sel, 3);
+    render(&mut app, 160, 45);
+    click(&mut app, area.x, area.y);
+    assert_eq!((app.mode, app.page), (crate::app::Mode::Reader, 3));
+}
+
+#[test]
+fn a_spread_shows_two_pages_side_by_side() {
+    let (mut app, _) = recorder_app();
+    keys(&mut app, "Z");
+    render(&mut app, 160, 45);
+    let reqs = app.image_requests().to_vec();
+    let right = reqs.iter().find(|r| r.slot == slots::PAGE).expect("the odd page");
+    let left = reqs.iter().find(|r| r.slot == slots::PAGE2).expect("its facing page");
+    // Page 1 on the right, page 2 on its left, meeting in the middle.
+    assert_eq!(left.area.right(), right.area.x);
+    assert_eq!(left.area.width, right.area.width);
+    assert!(reqs.iter().any(|r| r.slot == slots::PAGE2_INK));
+    // The text backend shows one page.
+    let mut app = reader_app(Box::new(NoGraphics::new(None)));
+    keys(&mut app, "Z");
+    let r = rows(&render(&mut app, 160, 45));
+    assert!(!has(&r, "cannot draw"));
+}
+
+#[test]
+fn hifz_covers_the_words_on_the_top_layer() {
+    let (mut app, _) = recorder_app();
+    render(&mut app, 160, 45);
+    let ink = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE_INK).unwrap().key;
+    let base = |app: &App| app.image_requests().iter().find(|r| r.slot == slots::PAGE).unwrap().key;
+    let (ink0, base0) = (ink(&app), base(&app));
+    keys(&mut app, "H");
+    let buf = render(&mut app, 160, 45);
+    let (ink1, base1) = (ink(&app), base(&app));
+    assert_ne!(ink0, ink1, "the covers are on the ink");
+    assert_eq!(base0, base1, "the paper is the same");
+    // Uncovering a word changes the covers again.
+    keys(&mut app, " ");
+    render(&mut app, 160, 45);
+    assert_ne!(ink(&app), ink1);
+    // The status bar and the panel say so.
+    let r = rows(&buf);
+    assert!(status_row(&r).starts_with(" HIFZ "), "{:?}", status_row(&r));
+    assert_has(&r, "HIFZ · hidden");
+    assert_has(&r, "DUE FOR REVIEW");
+    // Once the message has been read, the hints.
+    keys(&mut app, " ");
+    let r = rows(&render(&mut app, 160, 45));
+    assert!(hint_row(&r).contains("knew it"), "{:?}", hint_row(&r));
+}
+
+#[test]
+fn the_lens_shows_the_word_and_where_else_it_is() {
+    for (w, h) in SIZES {
+        let mut app = reader_app(Box::new(HalfBlocks::new(None)));
+        keys(&mut app, "w");
+        let buf = render(&mut app, w, h);
+        dump("lens", &buf);
+        let r = rows(&buf);
+        assert!(hint_row(&r).contains("w/b"), "{w}x{h}");
+        if w >= 110 {
+            assert_has(&r, "WORD 1 OF 4 · 1:5");
+            assert!(has(&r, "OTHER AYAH") || has(&r, "NOWHERE ELSE"), "{w}x{h}");
+        }
+    }
+}
+
+#[test]
+fn a_click_on_a_word_of_the_selected_ayah_opens_the_lens() {
+    let (mut app, _) = recorder_app();
+    render(&mut app, 160, 45);
+    let (area, img) = app
+        .hits
+        .iter()
+        .find_map(|(r, h)| match h {
+            crate::app::Hit::Page { img, .. } => Some((*r, img.clone())),
+            _ => None,
+        })
+        .unwrap();
+    // The centre of the second word of 1:5, in cells.
+    let words: Vec<_> = img.words.iter().filter(|b| b.at == AyahRef::new(1, 5)).collect();
+    let b = words[1];
+    let (x, y) = (area.x + ((b.rect.x + b.rect.w / 2) / 10) as u16, area.y + ((b.rect.y + b.rect.h / 2) / 20) as u16);
+    click(&mut app, x, y);
+    assert!(app.lens);
+    let id = app.lens_word().unwrap().word.id;
+    assert_eq!(id, b.word_id);
+}
+
+#[test]
+fn listening_shows_the_surah_line_the_loop_and_the_speed() {
+    let mut app = playing_app(Box::new(HalfBlocks::new(None)));
+    keys(&mut app, "k[jj]>");
+    let buf = render(&mut app, 160, 45);
+    let r = rows(&buf);
+    assert_has(&r, "LISTENING");
+    assert_has(&r, "loop 1:4–1:6");
+    assert_has(&r, "speed 1.15×");
+    // The surah line is clickable: its last cell is the last ayah.
+    let last = app.hits.iter().rev().find_map(|(_, h)| match h {
+        crate::app::Hit::Jump(at) if at.surah == 1 => Some(*at),
+        _ => None,
+    });
+    assert_eq!(last, Some(AyahRef::new(1, 7)));
 }

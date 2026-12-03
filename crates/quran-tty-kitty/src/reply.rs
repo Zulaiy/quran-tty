@@ -15,8 +15,10 @@ pub enum Reply {
         /// `Ok(())` for `OK`, otherwise the error text such as `ENOENT:...`.
         result: Result<(), String>,
     },
-    /// The answer to the primary device attributes request (`ESC [ ? ... c`).
-    DeviceAttributes,
+    /// The answer to the primary device attributes request (`ESC [ ? ... c`),
+    /// with its numbers. The first is the conformance level; the rest are
+    /// features, among them `4` for sixel graphics.
+    DeviceAttributes(Vec<u32>),
     /// Answer to `CSI 14 t`: size of the text area in pixels.
     TextAreaPixels { width: u32, height: u32 },
     /// Answer to `CSI 16 t`: size of one cell in pixels.
@@ -37,7 +39,7 @@ pub struct Support {
 /// Returns `None` until the device attributes answer has arrived, because
 /// only that answer proves the terminal has finished responding.
 pub fn interpret_query(replies: &[Reply], id: u32) -> Option<Support> {
-    if !replies.iter().any(|r| matches!(r, Reply::DeviceAttributes)) {
+    if !replies.iter().any(|r| matches!(r, Reply::DeviceAttributes(_))) {
         return None;
     }
     let feature_id = id.wrapping_add(1).max(1);
@@ -155,7 +157,9 @@ fn parse_apc(body: &[u8]) -> Option<Reply> {
 fn parse_csi(params: &[u8], final_byte: u8) -> Option<Reply> {
     let params = std::str::from_utf8(params).ok()?;
     match final_byte {
-        b'c' if params.starts_with('?') => Some(Reply::DeviceAttributes),
+        b'c' if params.starts_with('?') => {
+            Some(Reply::DeviceAttributes(params[1..].split(';').filter_map(|p| p.parse().ok()).collect()))
+        }
         b't' => {
             let mut it = params.split(';').map(|p| p.parse::<u32>().ok());
             let (kind, height, width) = (it.next()??, it.next()??, it.next()??);

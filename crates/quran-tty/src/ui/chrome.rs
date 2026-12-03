@@ -183,10 +183,25 @@ pub fn take_right(area: Rect, n: u16) -> (Rect, Rect) {
 }
 
 /// The key hint row: `j/k ayah  h/l page … ? help`, keys bright, words dim.
-pub fn hints(buf: &mut Buffer, area: Rect, left: &[(&str, &str)], right: Option<(&str, &str)>) {
+///
+/// Returns where each key landed, with the key's name, for the mouse: a
+/// pair such as `j/k` gives each key its own place, and the description
+/// counts as its first key.
+pub fn hints(buf: &mut Buffer, area: Rect, left: &[(&str, &str)], right: Option<(&str, &str)>) -> Vec<(Rect, String)> {
+    let mut spots = Vec::new();
     if area.height == 0 || area.width < 2 {
-        return;
+        return spots;
     }
+    let mut spot = |x: u16, y: u16, key: &str, used: u16, w: u16| {
+        let parts: Vec<&str> = if key.chars().count() > 1 && key.contains('/') { key.split('/').collect() } else { vec![key] };
+        let mut px = x;
+        for part in &parts {
+            let pw = width(part) as u16;
+            spots.push((Rect::new(px, y, pw, 1), part.to_string()));
+            px += pw + 1;
+        }
+        spots.push((Rect::new(x + used, y, w - used, 1), parts[0].to_string()));
+    };
     let inner = Rect::new(area.x + 1, area.y, area.width - 2, 1);
     let mut right_w = 0;
     if let Some((key, what)) = right {
@@ -195,6 +210,7 @@ pub fn hints(buf: &mut Buffer, area: Rect, left: &[(&str, &str)], right: Option<
             let x = inner.right() - w;
             let used = put(buf, x, inner.y, w, key, fg(theme::BRIGHT));
             put(buf, x + used + 1, inner.y, w - used - 1, what, fg(theme::DIM));
+            spot(x, inner.y, key, used, w);
             right_w = w + 2;
         }
     }
@@ -207,8 +223,10 @@ pub fn hints(buf: &mut Buffer, area: Rect, left: &[(&str, &str)], right: Option<
         }
         let used = put(buf, inner.x + x, inner.y, w, key, fg(theme::BRIGHT));
         put(buf, inner.x + x + used + 1, inner.y, w - used - 1, what, fg(theme::DIM));
+        spot(inner.x + x, inner.y, key, used, w);
         x += w + 2;
     }
+    spots
 }
 
 /// A message in place of the hint row.

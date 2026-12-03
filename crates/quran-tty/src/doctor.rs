@@ -109,6 +109,15 @@ pub fn run(f: &Facts) -> Vec<Check> {
         (None, true) => check(Mark::Warn, "graphics query", "no graphics answer through tmux (is allow-passthrough on?)"),
         (None, false) => check(Mark::No, "graphics query", "no answer; going by the environment"),
     });
+    // Sixel is known only from the terminal's answer, so it is reported only
+    // when there was one.
+    if f.probe.answered {
+        out.push(if f.probe.sixel {
+            check(Mark::Ok, "sixel", "offered by the terminal (device attributes)")
+        } else {
+            check(Mark::No, "sixel", "not offered by the terminal")
+        });
+    }
 
     let s = f.selection;
     let mark = match (s.wanted, s.chosen) {
@@ -175,7 +184,7 @@ pub fn render_plain(checks: &[Check], selection: &Selection) -> String {
         s.push_str(&format!("{mark} {:<14} {}\n", c.key, c.value));
     }
     s.push_str(&format!("\nrenderer → {}\n", selection.chosen.name()));
-    s.push_str("Override: qtty --gfx kitty|blocks|text\n");
+    s.push_str("Override: qtty --gfx kitty|sixel|blocks|text\n");
     s
 }
 
@@ -219,11 +228,47 @@ mod tests {
 
         let text = render_plain(&checks, &selection);
         assert!(text.contains("renderer → blocks"));
-        assert!(text.contains("Override: qtty --gfx kitty|blocks|text"));
+        assert!(text.contains("Override: qtty --gfx kitty|sixel|blocks|text"));
         // Nothing from the mockup that quran-tty did not check.
         for absent in ["a=q", "placeholders", "audio", "mpv", "shared memory"] {
             assert!(!text.contains(absent), "{absent}");
         }
+    }
+
+    #[test]
+    fn windows_terminal_gets_sixel() {
+        let env = TermEnv {
+            term: Some("xterm-256color".into()),
+            windows_terminal: true,
+            kitty_query: Some(false),
+            sixel_query: true,
+            ..Default::default()
+        };
+        let (_, selection) = gfx::select(None, &env, Some((10, 20)));
+        let store = DemoStore::new();
+        let probe = Probe { answered: true, kitty: Some(false), sixel: true, cell_px: Some((10, 20)), ..Probe::default() };
+        let facts = Facts {
+            env: &env,
+            size: Some((146, 41)),
+            cell_px: Some((10, 20)),
+            probe,
+            page_fonts: None,
+            audio: None,
+            recite: None,
+            stdout_is_tty: true,
+            selection: &selection,
+            store: &store,
+            demo: false,
+            data_note: None,
+            database: None,
+            state_file: None,
+        };
+        let checks = run(&facts);
+        let by = |k: &str| checks.iter().find(|c| c.key == k).unwrap();
+        assert_eq!(by("sixel").mark, Mark::Ok);
+        assert_eq!(by("graphics").mark, Mark::Ok);
+        assert_eq!(by("graphics").value, "sixel (the terminal offers sixel graphics, not kitty)");
+        assert!(render_plain(&checks, &selection).contains("renderer → sixel"));
     }
 
     #[test]

@@ -436,7 +436,7 @@ fn palette_runs_commands() {
     enter(&mut app);
     assert_eq!(app.theme, PageTheme::Cream);
 
-    for (typed, kind) in [("kitty", GfxKind::Kitty), ("blocks", GfxKind::Blocks), ("text", GfxKind::Text)] {
+    for (typed, kind) in [("kitty", GfxKind::Kitty), ("sixel", GfxKind::Sixel), ("blocks", GfxKind::Blocks), ("text", GfxKind::Text)] {
         keys(&mut app, ":set gfx ");
         keys(&mut app, typed);
         enter(&mut app);
@@ -828,7 +828,8 @@ fn key_releases_are_ignored() {
 #[test]
 fn keys_for_features_not_built_say_so() {
     let mut app = demo_app();
-    for k in ['*', '[', 'H'] {
+    {
+        let k = '*';
         keys(&mut app, &k.to_string());
         assert!(message(&app).contains("not part of this build"), "{k:?}: {}", message(&app));
         assert_eq!(app.cur, r(1, 1));
@@ -1655,4 +1656,418 @@ fn other_keys_still_work_while_reading_tafsir() {
     // Other views can be reached, and tafsir remembers where to return.
     keys(&mut app, "T");
     assert_eq!(app.mode, Mode::Compare);
+}
+
+// -- settings page --------------------------------------------------------------
+
+fn settings(app: &App) -> &Settings {
+    match &app.overlay {
+        Overlay::Settings(s) => s,
+        other => panic!("not on the settings page: {other:?}"),
+    }
+}
+
+/// Select a field on the open settings page.
+fn to_field(app: &mut App, field: Field) {
+    while settings(app).field() != field {
+        keys(app, "j");
+    }
+}
+
+#[test]
+fn settings_open_with_a_comma_or_set_alone_and_close_with_esc() {
+    let mut app = demo_app();
+    keys(&mut app, ",");
+    assert_eq!(settings(&app).field(), Field::Start);
+    assert_eq!(app.title(), "quran-tty — settings");
+    key(&mut app, KeyCode::Esc);
+    assert!(matches!(app.overlay, Overlay::None));
+    keys(&mut app, ":set");
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::Settings(_)));
+    keys(&mut app, ",");
+    assert!(matches!(app.overlay, Overlay::None));
+}
+
+#[test]
+fn settings_change_at_once_and_are_saved() {
+    let mut app = demo_app();
+    keys(&mut app, ",");
+    to_field(&mut app, Field::Theme);
+    app.take_effects();
+    // h / l step through a field's values.
+    keys(&mut app, "l");
+    assert_eq!(app.theme, PageTheme::Night);
+    assert_eq!(app.take_effects(), vec![Effect::Save]);
+    assert_eq!(settings(&app).last.as_deref(), Some(":set theme night"));
+    keys(&mut app, "jl");
+    assert!(app.pages_ltr);
+    keys(&mut app, "jll");
+    assert_eq!(app.scale, 2);
+    keys(&mut app, "h");
+    assert_eq!(app.scale, 1);
+    // ↵ flips a pair of buttons.
+    keys(&mut app, "j");
+    enter(&mut app);
+    assert!(app.page_only);
+    assert!(app.saved().page_only.unwrap());
+    // ↵ on a dropdown opens it on the value in use; ↵ again picks.
+    to_field(&mut app, Field::Theme);
+    enter(&mut app);
+    assert_eq!(settings(&app).open, Some(1));
+    keys(&mut app, "k");
+    enter(&mut app);
+    assert_eq!(app.theme, PageTheme::Cream);
+    assert_eq!(settings(&app).open, None);
+    // esc closes a list without changing anything, and leaves the page open.
+    enter(&mut app);
+    keys(&mut app, "j");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.theme, PageTheme::Cream);
+    assert!(matches!(app.overlay, Overlay::Settings(_)));
+}
+
+#[test]
+fn the_renderer_is_picked_from_a_list() {
+    let mut app = demo_app();
+    keys(&mut app, ",");
+    to_field(&mut app, Field::Gfx);
+    app.take_effects();
+    enter(&mut app);
+    // The demo draws with blocks; the next one down is text.
+    keys(&mut app, "j");
+    enter(&mut app);
+    assert_eq!(app.take_effects(), vec![Effect::SetGfx(GfxKind::Text), Effect::Save]);
+    // Picking the one in use does nothing.
+    enter(&mut app);
+    enter(&mut app);
+    assert_eq!(app.take_effects(), vec![]);
+    // Sharpening is for sixel pictures, and says so.
+    to_field(&mut app, Field::Sharpen);
+    keys(&mut app, "l");
+    assert_eq!(message(&app), "for sixel pages only");
+    assert_eq!(app.sharpen, None);
+}
+
+#[test]
+fn a_list_opened_from_settings_comes_back_to_settings() {
+    let mut app = demo_app();
+    keys(&mut app, ",");
+    to_field(&mut app, Field::Reciter);
+    app.take_effects();
+    enter(&mut app);
+    assert!(matches!(app.overlay, Overlay::Reciters(_)));
+    assert_eq!(app.take_effects(), vec![Effect::FetchReciters]);
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(settings(&app).field(), Field::Reciter);
+
+    // A tafsir chosen here is saved, and does not open the tafsir view.
+    to_field(&mut app, Field::Tafsir);
+    enter(&mut app);
+    app.take_effects();
+    app.tafsir_sources_loaded(Ok(vec![
+        Source { resource_id: 16, name: "Tafsir Muyassar".into(), author: String::new(), language: "arabic".into() },
+        Source { resource_id: 169, name: "Ibn Kathir (Abridged)".into(), author: String::new(), language: "english".into() },
+    ]));
+    keys(&mut app, "k");
+    enter(&mut app);
+    assert_eq!(app.tafsir.source.0, 16);
+    assert_eq!(app.mode, Mode::Reader);
+    assert_eq!(settings(&app).field(), Field::Tafsir);
+    assert_eq!(app.take_effects(), vec![Effect::Save]);
+    // Opened later, it fetches the new one.
+    key(&mut app, KeyCode::Esc);
+    keys(&mut app, "t");
+    assert!(app.take_effects().contains(&Effect::LoadTafsir { source: 16, at: app.cur }));
+}
+
+#[test]
+fn the_translation_beside_the_page_is_picked_from_the_installed_ones() {
+    let mut app = demo_app();
+    assert!(app.translations.len() >= 2, "the demo installs two translations");
+    keys(&mut app, ",");
+    to_field(&mut app, Field::Translation);
+    let Control::Choice { options, current } = app.setting(Field::Translation) else { panic!() };
+    assert_eq!(options.len(), app.translations.len());
+    let other = (current + 1) % options.len();
+    enter(&mut app);
+    keys(&mut app, if other > current { "j" } else { "k" });
+    enter(&mut app);
+    assert_eq!(app.primary.as_deref(), Some(app.translations[other].id.as_str()));
+    assert_eq!(app.saved().translation, app.primary);
+}
+
+// -- home ----------------------------------------------------------------------
+
+fn home_app() -> App {
+    App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { home: true, ..AppOptions::default() },
+    )
+    .unwrap()
+}
+
+#[test]
+fn qtty_opens_on_the_home_screen_and_c_carries_on() {
+    let mut app = home_app();
+    assert_eq!(app.mode, Mode::Home);
+    assert_eq!(app.title(), "quran-tty");
+    keys(&mut app, "c");
+    assert_eq!(app.mode, Mode::Reader);
+    keys(&mut app, "~");
+    assert_eq!(app.mode, Mode::Home);
+    // A place to start on the command line wins over the home screen.
+    let app = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { home: true, start: Some(Start::Ayah(r(2, 3))), ..AppOptions::default() },
+    )
+    .unwrap();
+    assert_eq!((app.mode, app.cur), (Mode::Reader, r(2, 3)));
+}
+
+#[test]
+fn the_home_list_finds_surahs_juz_and_pages() {
+    let mut app = home_app();
+    assert_eq!(app.home_rows().len(), app.surahs.len());
+    // Typing filters; enter opens.
+    keys(&mut app, "/baqara");
+    assert_eq!(app.home_rows()[0].number, 2);
+    enter(&mut app);
+    assert_eq!((app.mode, app.cur), (Mode::Reader, r(2, 1)));
+    // A place typed in full goes there.
+    keys(&mut app, "~");
+    keys(&mut app, "/2:5");
+    enter(&mut app);
+    assert_eq!(app.cur, r(2, 5));
+    // Tab moves to juz, then pages.
+    keys(&mut app, "~");
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.home.tab, HomeTab::Juz);
+    assert_eq!(app.home_rows()[0].number, 1);
+    keys(&mut app, "j");
+    enter(&mut app);
+    let second = app.juz_table()[1].1;
+    assert_eq!(app.page, second);
+    keys(&mut app, "~");
+    assert_eq!(app.home.tab, HomeTab::Surahs, "home opens on the surahs");
+    key(&mut app, KeyCode::Tab);
+    key(&mut app, KeyCode::Tab);
+    assert_eq!(app.home.tab, HomeTab::Pages);
+    assert_eq!(app.home_rows().len(), app.info.pages as usize);
+}
+
+// -- journey and pages read ---------------------------------------------------
+
+#[test]
+fn turning_past_a_page_counts_it_as_read() {
+    let mut app = demo_app();
+    app.today = 20_000;
+    assert_eq!(app.progress.reads(1), 0);
+    keys(&mut app, "h");
+    assert_eq!(app.page, 2);
+    assert_eq!(app.progress.reads(1), 1);
+    assert_eq!(app.progress.pages_today(20_000), 1);
+    // Going back does not count, nor does jumping far ahead.
+    keys(&mut app, "l");
+    assert_eq!(app.progress.reads(2), 0);
+    app.goto_page(10).unwrap();
+    assert_eq!(app.progress.reads(9), 0);
+    // It is saved.
+    let saved = app.saved();
+    assert_eq!(saved.read[0], 1);
+    assert_eq!(saved.today, Some((20_000, 1)));
+}
+
+#[test]
+fn the_journey_map_moves_by_page_and_juz_and_opens_a_page() {
+    let mut app = demo_app();
+    keys(&mut app, "J");
+    assert_eq!((app.mode, app.journey.sel), (Mode::Journey, 1));
+    assert_eq!(app.title(), "quran-tty — journey");
+    // h goes forward, as on the page.
+    keys(&mut app, "hh");
+    assert_eq!(app.journey.sel, 3);
+    keys(&mut app, "l");
+    assert_eq!(app.journey.sel, 2);
+    // j: the same column a juz on.
+    keys(&mut app, "j");
+    let table = app.juz_table();
+    assert_eq!(app.journey.sel, table[1].1 + 1);
+    enter(&mut app);
+    assert_eq!((app.mode, app.page), (Mode::Reader, table[1].1 + 1));
+    // esc goes back where it came from.
+    keys(&mut app, "J");
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.mode, Mode::Reader);
+    // g finds the first page not read.
+    app.progress.page_read(1, 1);
+    keys(&mut app, "Jg");
+    assert_eq!(app.journey.sel, 2);
+}
+
+// -- spread --------------------------------------------------------------------
+
+#[test]
+fn two_facing_pages_turn_together() {
+    let mut app = demo_app();
+    keys(&mut app, "Z");
+    assert!(app.spread && app.page_only && app.spread_on());
+    keys(&mut app, "h");
+    assert_eq!(app.page, 3);
+    // Both pages of the spread were read.
+    assert_eq!((app.progress.reads(1), app.progress.reads(2)), (1, 1));
+    keys(&mut app, "Z");
+    assert!(!app.spread);
+    keys(&mut app, "h");
+    assert_eq!(app.page, 4);
+}
+
+// -- word lens -----------------------------------------------------------------
+
+#[test]
+fn w_opens_the_lens_and_steps_through_the_words() {
+    let mut app = demo_app();
+    app.goto(r(1, 2)).unwrap();
+    keys(&mut app, "w");
+    assert!(app.lens);
+    assert_eq!(app.word, 0);
+    let first = app.lens_word().unwrap();
+    assert_eq!(first.word.at, r(1, 2));
+    keys(&mut app, "w");
+    assert_eq!(app.word, 1);
+    // Past the last word, on into the next ayah.
+    let n = app.word_count(r(1, 2));
+    for _ in 1..n {
+        keys(&mut app, "w");
+    }
+    assert_eq!((app.cur, app.word), (r(1, 3), 0));
+    // The places list leaves out the ayah itself.
+    let places = app.lens_places();
+    assert!(!places.places.contains(&r(1, 3)));
+    key(&mut app, KeyCode::Esc);
+    assert!(!app.lens);
+    assert_eq!(app.cur, r(1, 3));
+    // b opens it on the last word.
+    keys(&mut app, "b");
+    let n = app.word_count(r(1, 3));
+    assert_eq!(app.word, n - 1);
+}
+
+// -- hifz ----------------------------------------------------------------------
+
+#[test]
+fn hifz_hides_the_words_and_grades_the_ayah() {
+    let mut app = demo_app();
+    app.today = 20_000;
+    let page = app.page;
+    let all = app.hifz_covers(page).len();
+    assert_eq!(all, 0, "hifz is off");
+    keys(&mut app, "H");
+    assert_eq!(app.hifz.level, HintLevel::Hidden);
+    let hidden = app.hifz_covers(page).len();
+    assert!(hidden > 0);
+    assert!(app.hifz_covers(page).iter().all(|(_, c)| *c == Cover::Whole));
+    // Each space uncovers a word.
+    keys(&mut app, " ");
+    assert_eq!(app.hifz.shown, 1);
+    assert_eq!(app.hifz_covers(page).len(), hidden - 1);
+    // x uncovers one missed, and marks it.
+    keys(&mut app, "x");
+    assert_eq!((app.hifz.shown, app.hifz.slips, app.hifz.missed.len()), (2, 1, 1));
+    // The rest of 1:1, and it is graded: a slip brings it back tomorrow.
+    let n = app.word_count(r(1, 1));
+    for _ in 2..n {
+        keys(&mut app, " ");
+    }
+    let memo = app.progress.hifz[&r(1, 1)];
+    assert_eq!((memo.day, memo.interval, memo.slips), (20_000, 1, 1));
+    assert!(app.take_effects().contains(&Effect::Save));
+    // Space again goes on to the next ayah, all hidden.
+    keys(&mut app, " ");
+    assert_eq!((app.cur, app.hifz.shown, app.hifz.slips), (r(1, 2), 0, 0));
+    // First letters: words are covered all but their first letter.
+    keys(&mut app, "H");
+    assert!(app.hifz_covers(page).iter().all(|(_, c)| *c == Cover::AllButFirst));
+    keys(&mut app, "H");
+    assert!(!app.hifz.on());
+    assert!(app.hifz.missed.is_empty());
+}
+
+#[test]
+fn a_clean_ayah_comes_back_later_and_review_finds_what_is_due() {
+    let mut app = demo_app();
+    app.today = 20_000;
+    keys(&mut app, "H");
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.progress.hifz[&r(1, 1)].interval, 1);
+    keys(&mut app, ":review");
+    enter(&mut app);
+    assert!(message(&app).contains("nothing due"), "{}", message(&app));
+    // The next day it is due, and review starts on it.
+    app.today = 20_001;
+    app.goto(r(1, 5)).unwrap();
+    keys(&mut app, ":review");
+    enter(&mut app);
+    assert_eq!(app.cur, r(1, 1));
+    assert!(app.hifz.on());
+    // Recited clean: twice as long before it is due again.
+    let n = app.word_count(r(1, 1));
+    for _ in 0..n {
+        keys(&mut app, " ");
+    }
+    let memo = app.progress.hifz[&r(1, 1)];
+    assert_eq!((memo.day, memo.interval, memo.slips), (20_001, 2, 0));
+    // And it is saved.
+    assert_eq!(app.saved().hifz[&r(1, 1)], memo);
+}
+
+// -- loops and speed -----------------------------------------------------------
+
+#[test]
+fn a_loop_plays_its_ayahs_again_and_again() {
+    let mut app = demo_app();
+    app.goto(r(1, 2)).unwrap();
+    keys(&mut app, "[jj");
+    keys(&mut app, "]");
+    assert_eq!(app.listen.range, Some((r(1, 2), r(1, 4))));
+    // Not playing: it starts at the loop's first ayah.
+    assert_eq!(app.cur, r(1, 2));
+    assert_eq!(app.take_effects(), vec![Effect::PlayAyah { recitation: 7, at: r(1, 2) }]);
+    for at in [r(1, 2), r(1, 3)] {
+        app.audio_started(at, vec![], None, "test".into());
+        app.audio_finished();
+    }
+    app.audio_started(r(1, 4), vec![], None, "test".into());
+    app.audio_finished();
+    assert_eq!((app.cur, app.listen.at, app.listen.pass), (r(1, 2), r(1, 2), 2));
+    assert!(app.listen_label().unwrap().contains("loop 1:2–1:4 ×2"));
+    // [ again ends the loop.
+    keys(&mut app, "[");
+    assert_eq!(app.listen.range, None);
+}
+
+#[test]
+fn angle_brackets_change_the_speed() {
+    let mut app = demo_app();
+    app.take_effects();
+    keys(&mut app, ">");
+    assert_eq!(app.speed, 115);
+    assert_eq!(app.take_effects(), vec![Effect::SetSpeed(115), Effect::Save]);
+    keys(&mut app, "<<<");
+    assert_eq!(app.speed, 75);
+    assert_eq!(app.saved().speed, Some(75));
+    // A saved speed is set when qtty starts.
+    let app = App::new(
+        Box::new(DemoStore::new()),
+        Box::new(DemoRenderer::new()),
+        Box::new(HalfBlocks::new(None)),
+        AppOptions { saved: Saved { speed: Some(85), ..Saved::default() }, ..AppOptions::default() },
+    )
+    .unwrap();
+    assert_eq!(app.speed, 85);
+    assert!(app.effects.contains(&Effect::SetSpeed(85)));
 }

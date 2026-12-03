@@ -1,4 +1,4 @@
-//! Command line: `qtty`, `qtty 2:255`, `qtty --page 42`, `qtty --gfx kitty|blocks|text`,
+//! Command line: `qtty`, `qtty 2:255`, `qtty --page 42`, `qtty --gfx kitty|sixel|blocks|text`,
 //! `qtty --demo`, `qtty doctor`.
 
 use std::path::{Path, PathBuf};
@@ -21,7 +21,8 @@ USAGE
     qtty doctor          check this terminal and the data
 
 OPTIONS
-    --gfx kitty|blocks|text   how Arabic is drawn (default: best available)
+    --gfx kitty|sixel|blocks|text
+                              how Arabic is drawn (default: best available)
     --theme cream|night       page colours
     --demo                    use the built-in demo data and renderer
     -h, --help                this text
@@ -88,7 +89,7 @@ where
             }
             "--gfx" => {
                 let v = value(name, inline, &mut it)?;
-                out.gfx = Some(GfxKind::parse(&v).ok_or_else(|| format!("--gfx is kitty, blocks or text, got \"{v}\""))?);
+                out.gfx = Some(GfxKind::parse(&v).ok_or_else(|| format!("--gfx is kitty, sixel, blocks or text, got \"{v}\""))?);
             }
             "--theme" => {
                 let v = value(name, inline, &mut it)?;
@@ -169,7 +170,8 @@ mod tests {
     fn rejects_bad_arguments() {
         assert!(p(&["--page"]).is_err());
         assert!(p(&["--page", "x"]).is_err());
-        assert!(p(&["--gfx", "sixel"]).is_err());
+        assert_eq!(p(&["--gfx", "sixel"]).unwrap().gfx, Some(GfxKind::Sixel));
+        assert!(p(&["--gfx", "iterm"]).is_err());
         assert!(p(&["--bogus"]).is_err());
         assert!(p(&["nonsense"]).is_err());
         assert!(p(&["2:x"]).is_err());

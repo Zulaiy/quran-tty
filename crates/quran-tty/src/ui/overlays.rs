@@ -23,6 +23,10 @@ pub fn draw(app: &mut App, buf: &mut Buffer, area: Rect) -> Rect {
         Overlay::Catalogue(c) => catalogue(app, buf, area, c),
         Overlay::Reciters(r) => reciters(app, buf, area, r),
         Overlay::TafsirSources(s) => tafsir_sources(app, buf, area, s),
+        Overlay::Settings(s) => {
+            let s = s.clone();
+            super::settings::draw(app, buf, area, &s)
+        }
     }
 }
 
@@ -237,7 +241,7 @@ fn catalogue(app: &App, buf: &mut Buffer, area: Rect, c: &Catalogue) -> Rect {
 }
 
 /// Clear a popup rectangle and draw its border. Returns the inside.
-fn popup(buf: &mut Buffer, rect: Rect) -> Rect {
+pub(super) fn popup(buf: &mut Buffer, rect: Rect) -> Rect {
     chrome::clear(buf, rect, Style::new().bg(theme::POP_BG).fg(theme::TEXT));
     chrome::frame(buf, rect, theme::POP_BORDER);
     chrome::inset(rect, 1, 1)
@@ -249,7 +253,7 @@ fn cursor(buf: &mut Buffer, x: u16, y: u16) {
 }
 
 /// A footer row inside a popup: darker background, a rule above.
-fn footer(buf: &mut Buffer, inner: Rect, rows: u16) -> (Rect, Rect) {
+pub(super) fn footer(buf: &mut Buffer, inner: Rect, rows: u16) -> (Rect, Rect) {
     let (rest, foot) = chrome::take_bottom(inner, rows + 1);
     if foot.height == 0 {
         return (rest, foot);
@@ -670,7 +674,7 @@ fn doctor(app: &App, buf: &mut Buffer, area: Rect) -> Rect {
             x0,
             y,
             text_w,
-            &[("renderer → ", fg(theme::DIM)), (app.gfx().name(), bold(theme::ACCENT)), ("   override: ", fg(theme::DIM)), ("qtty --gfx kitty|blocks|text", fg(theme::BRIGHT)), (" or ", fg(theme::DIM)), (":set gfx …", fg(theme::BRIGHT))],
+            &[("renderer → ", fg(theme::DIM)), (app.gfx().name(), bold(theme::ACCENT)), ("   override: ", fg(theme::DIM)), ("qtty --gfx kitty|sixel|blocks|text", fg(theme::BRIGHT)), (" or ", fg(theme::DIM)), (":set gfx …", fg(theme::BRIGHT))],
         );
         y += 2;
     }

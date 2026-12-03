@@ -13,6 +13,8 @@
 //!   after `terminal.draw` returns, [`ImageLayer::flush`] sends only the
 //!   requests whose content or rectangle changed and hides the slots that
 //!   were not requested this frame.
+//!   Sixel uses the same path, but its pictures are painted into the cells
+//!   rather than over them (see [`Graphics::inline`] and `sixel`).
 //! * [`Paint::Text`]: no pixels at all; the app draws the Unicode text.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -25,6 +27,7 @@ use quran_tty_core::Bitmap;
 
 pub mod blocks;
 pub mod kitty;
+pub mod sixel;
 pub mod text;
 
 pub use blocks::HalfBlocks;
@@ -37,6 +40,7 @@ pub const DEFAULT_CELL_PX: (u16, u16) = (10, 20);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum GfxKind {
     Kitty,
+    Sixel,
     Blocks,
     Text,
 }
@@ -45,6 +49,7 @@ impl GfxKind {
     pub fn name(self) -> &'static str {
         match self {
             GfxKind::Kitty => "kitty",
+            GfxKind::Sixel => "sixel",
             GfxKind::Blocks => "blocks",
             GfxKind::Text => "text",
         }
@@ -53,6 +58,7 @@ impl GfxKind {
     pub fn parse(s: &str) -> Option<Self> {
         match s.trim().to_ascii_lowercase().as_str() {
             "kitty" => Some(GfxKind::Kitty),
+            "sixel" | "sixels" => Some(GfxKind::Sixel),
             "blocks" | "block" | "half-blocks" | "halfblocks" => Some(GfxKind::Blocks),
             "text" | "none" => Some(GfxKind::Text),
             _ => None,
@@ -81,12 +87,20 @@ pub enum Paint {
 pub trait Graphics {
     fn kind(&self) -> GfxKind;
 
-    /// Short name for the status bar: "kitty", "blocks", "text".
+    /// Short name for the status bar: "kitty", "sixel", "blocks", "text".
     fn name(&self) -> &'static str {
         self.kind().name()
     }
 
     fn paint_mode(&self) -> Paint;
+
+    /// [`Paint::Overlay`]: whether pictures are painted *into* their cells
+    /// (sixel) rather than floating above them (kitty). Then text written to
+    /// those cells erases the picture, so the frame leaves them alone; and
+    /// pictures cannot be stacked or see-through.
+    fn inline(&self) -> bool {
+        false
+    }
 
     /// Size of one cell in the pixels this backend wants bitmaps in. For a
     /// real graphics protocol that is device pixels; half-blocks ask for a
@@ -96,12 +110,25 @@ pub trait Graphics {
     /// The terminal's real cell size changed (startup, resize, font change).
     fn set_cell_px(&mut self, _real: (u16, u16)) {}
 
+    /// How much pictures are sharpened before they are sent, for a backend
+    /// that can (sixel); `None` for one that cannot.
+    fn sharpness(&self) -> Option<f32> {
+        None
+    }
+
+    /// Change [`Graphics::sharpness`]; `None` goes back to the backend's
+    /// default for this terminal. Pictures already shown keep theirs until
+    /// they are sent again.
+    fn set_sharpness(&mut self, _amount: Option<f32>) {}
+
     /// [`Paint::Cells`]: draw `bitmap` into the cells of `area`.
     fn paint(&self, _buf: &mut Buffer, _area: Rect, _bitmap: &Bitmap) {}
 
     /// [`Paint::Overlay`]: show `bitmap` over `area` (cells), replacing
     /// whatever `slot` showed before. The cursor may be left anywhere.
     /// `z` is the stacking order: where images overlap, higher is on top.
+    /// `backdrop` is the background of the cells, for a backend that cannot
+    /// show transparent pixels.
     fn show(
         &mut self,
         _out: &mut dyn Write,
@@ -109,6 +136,7 @@ pub trait Graphics {
         _area: Rect,
         _z: i32,
         _bitmap: &Bitmap,
+        _backdrop: (u8, u8, u8),
     ) -> io::Result<()> {
         Ok(())
     }
@@ -138,6 +166,8 @@ pub struct ImageRequest {
     /// Stacking order where images overlap; higher is on top.
     pub z: i32,
     pub bitmap: Rc<Bitmap>,
+    /// Background colour of the cells under the image.
+    pub backdrop: (u8, u8, u8),
 }
 
 /// What a flush has to do, worked out without any I/O.
@@ -229,7 +259,7 @@ impl ImageLayer {
                 self.moved += 1;
                 continue;
             }
-            gfx.show(out, r.slot, r.area, r.z, &r.bitmap)?;
+            gfx.show(out, r.slot, r.area, r.z, &r.bitmap, r.backdrop)?;
             self.shown.insert(r.slot, (r.key, r.area));
             self.sent += 1;
         }
@@ -257,7 +287,7 @@ impl ImageLayer {
 
 /// What the environment says about the terminal. Collected once in `main`
 /// (and built by hand in tests) so nothing below reads the environment.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct TermEnv {
     pub term: Option<String>,
     pub term_program: Option<String>,
@@ -271,6 +301,11 @@ pub struct TermEnv {
     /// What the terminal itself said when asked whether it implements the
     /// kitty graphics protocol. `None`: not asked, or no usable answer.
     pub kitty_query: Option<bool>,
+    /// The terminal's device attributes list sixel graphics.
+    pub sixel_query: bool,
+    /// `QURAN_TTY_SHARPEN`: how much to sharpen sixel pictures, in place of
+    /// the default (some for Windows Terminal, none elsewhere).
+    pub sharpen: Option<f32>,
 }
 
 impl TermEnv {
@@ -288,6 +323,8 @@ impl TermEnv {
             windows_terminal: has("WT_SESSION"),
             tmux: has("TMUX"),
             kitty_query: None,
+            sixel_query: false,
+            sharpen: var("QURAN_TTY_SHARPEN").and_then(|v| v.trim().parse::<f32>().ok()).filter(|v| v.is_finite()),
         }
     }
 
@@ -368,7 +405,11 @@ pub struct Selection {
 }
 
 /// Pick a backend: the requested one if given, else the best the terminal
-/// seems to support, falling back kitty → half-blocks → text.
+/// seems to support, falling back kitty → sixel → half-blocks → text.
+///
+/// Sixel is chosen only on the terminal's own word (its device attributes),
+/// never from the environment: a terminal that does not draw sixel shows
+/// the escape codes as garbage.
 pub fn select(
     requested: Option<GfxKind>,
     env: &TermEnv,
@@ -383,6 +424,7 @@ pub fn select(
             };
             (GfxKind::Kitty, why.to_string())
         }
+        None if env.sixel_query => (GfxKind::Sixel, "the terminal offers sixel graphics, not kitty".to_string()),
         None if env.colour() => {
             let why = match env.kitty_query {
                 Some(_) => "the terminal did not answer the kitty graphics query, colour available",
@@ -400,6 +442,13 @@ pub fn select(
                 Box::new(HalfBlocks::new(real_cell))
             }
         },
+        // Windows Terminal stretches sixel pictures to its real cells, which
+        // softens them; sharpening first makes up for it.
+        GfxKind::Sixel => {
+            let default = if env.windows_terminal { sixel::SHARPEN_WINDOWS_TERMINAL } else { 0.0 };
+            let amount = env.sharpen.unwrap_or(default);
+            Box::new(sixel::Sixel::new(real_cell).sharpened(amount))
+        }
         GfxKind::Blocks => Box::new(HalfBlocks::new(real_cell)),
         GfxKind::Text => Box::new(NoGraphics::new(real_cell)),
     };
@@ -450,6 +499,7 @@ pub mod testing {
             area: Rect,
             _z: i32,
             bitmap: &Bitmap,
+            _backdrop: (u8, u8, u8),
         ) -> io::Result<()> {
             self.ops.borrow_mut().push(Op::Show { slot, area, w: bitmap.width, h: bitmap.height });
             Ok(())
@@ -473,15 +523,15 @@ mod tests {
     use super::*;
 
     fn req(slot: u32, key: u64, area: Rect) -> ImageRequest {
-        ImageRequest { slot, area, key, z: 1, bitmap: Rc::new(Bitmap::new(1, 1)) }
+        ImageRequest { slot, area, key, z: 1, bitmap: Rc::new(Bitmap::new(1, 1)), backdrop: (0, 0, 0) }
     }
 
     #[test]
     fn kinds_parse() {
-        for k in [GfxKind::Kitty, GfxKind::Blocks, GfxKind::Text] {
+        for k in [GfxKind::Kitty, GfxKind::Sixel, GfxKind::Blocks, GfxKind::Text] {
             assert_eq!(GfxKind::parse(k.name()), Some(k));
         }
-        assert_eq!(GfxKind::parse("sixel"), None);
+        assert_eq!(GfxKind::parse("iterm"), None);
     }
 
     #[test]
@@ -596,6 +646,17 @@ mod tests {
         };
         let (g, sel) = select(None, &plain, None);
         assert_eq!((g.kind(), sel.chosen), (GfxKind::Blocks, GfxKind::Blocks));
+
+        // Sixel only when the terminal says so, and kitty still comes first.
+        let wt = TermEnv { windows_terminal: true, sixel_query: true, ..plain.clone() };
+        let (g, sel) = select(None, &wt, Some((10, 20)));
+        assert_eq!((g.kind(), sel.chosen), (GfxKind::Sixel, GfxKind::Sixel));
+        assert!(g.inline() && g.paint_mode() == Paint::Overlay);
+        assert_eq!(g.cell_px(), (10, 20));
+        let (g, _) = select(None, &TermEnv { windows_terminal: true, ..plain.clone() }, None);
+        assert_eq!(g.kind(), GfxKind::Blocks);
+        let (g, _) = select(None, &TermEnv { sixel_query: true, ..kitty.clone() }, None);
+        assert_eq!(g.kind(), GfxKind::Kitty);
 
         let (g, _) = select(Some(GfxKind::Text), &kitty, None);
         assert_eq!(g.kind(), GfxKind::Text);

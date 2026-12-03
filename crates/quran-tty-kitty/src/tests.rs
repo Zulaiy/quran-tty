@@ -273,10 +273,17 @@ fn replies_parse_even_when_split_and_surrounded_by_keys() {
     }
     assert_eq!(replies.len(), 3, "{replies:?}");
     assert!(matches!(&replies[0], Reply::Graphics { id: Some(31), result: Ok(()), .. }));
-    assert!(matches!(&replies[2], Reply::DeviceAttributes));
+    assert_eq!(replies[2], Reply::DeviceAttributes(vec![62]));
     assert_eq!(other, b"jk\x1b[A", "key presses must come back untouched");
     assert!(parser.pending().is_empty());
     assert_eq!(interpret_query(&replies, 31), Some(Support { graphics: true, unicode_placeholders: true }));
+}
+
+#[test]
+fn device_attributes_keep_their_numbers() {
+    // Windows Terminal: VT420-level, with sixel (4) among its features.
+    let (replies, _) = ReplyParser::new().feed(b"\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c");
+    assert_eq!(replies, vec![Reply::DeviceAttributes(vec![61, 4, 6, 7, 14, 21, 22, 23, 24, 28, 32, 42])]);
 }
 
 #[test]

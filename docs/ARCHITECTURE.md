@@ -87,7 +87,59 @@ The app reserves a rectangle of cells for the page, renders a bitmap sized to
 that rectangle in device pixels (cells x cell pixel size), transmits it once
 under an image id, and places it. Moving the highlight or turning the page
 replaces the image under the same id. Fallbacks when the kitty protocol is
-missing: half-block characters, then plain text.
+missing: sixel (when the terminal's device attributes offer it), then
+half-block characters, then plain text.
+
+Sixel (`gfx/sixel.rs`) is painted into the cells rather than over them, and
+text written to a cell erases the picture there. So `ui::draw` marks the
+cells under every sixel picture `skip`, and ratatui leaves them alone; when a
+picture goes, its cells stop being skipped and the next frame writes them,
+which is what removes it. Sixel pictures are not stacked (the page is one
+picture, not paper and ink) and transparent pixels are mixed with the cell
+background before the palette (median cut, 256 colours) is chosen.
+
+## Mouse
+
+Drawing records clickable regions in `App::hits` (`app/mouse.rs`): the keys
+in the hint row, the page (a word there selects its ayah), the surah list,
+study rows and word cards. A click acts on the topmost region under it; most
+regions stand for a key, so a click does what typing would. While a popup is
+open nothing behind it is clickable, and a click beside it closes it; a popup
+may record regions of its own (the settings page does, as
+`Hit::Setting(field, click)`). The wheel is the arrow keys.
+
+## Settings page
+
+`,` opens `Overlay::Settings` (`app/settings.rs`, drawn by `ui/settings.rs`).
+Each `Field` reports its value as a `Control` (dropdown, pair of buttons,
+`−`/`+`, a picker, or off); a change goes through the same code as the key or
+`:set` command it stands for and queues `Effect::Save`. Lists that are
+fetched (reciters, tafsirs) open their own popup; `App::settings_back` keeps
+the page so it comes back when that popup closes.
+
+## Home, journey, hifz, lens, spread
+
+- `Mode::Home` (`app/home.rs`, `ui/home.rs`) is where `qtty` opens unless a
+  place is given or `start = "last"` is saved. `Mode::Journey`
+  (`app/journey.rs`, `ui/journey.rs`) is the 604-page map.
+- `progress.rs` holds what is kept about the reader: pages read (one digit
+  each, saturating at 9), today's count against the goal, recent surahs and
+  the hifz schedule (`Memo`: last review day, interval, slips; a clean
+  review doubles the interval, a slip resets it to a day). `persist.rs`
+  writes it as `read`, `today`, `goal`, `recent` and a `[hifz]` section.
+  `App::after_move` runs after every key and click: turning to the next page
+  (or spread) counts the one passed, and it remembers the surah.
+- Hifz (`app/hifz.rs`) knows the ayah and how many of its words are shown;
+  `hifz_covers(page)` lists the words to hide. `ui/image.rs::covered` paints
+  them over on the top (ink) layer, so the highlight underneath stays
+  cheap; missed words are marks on the bottom layer.
+- The lens (`app/lens.rs`) is `App::lens` plus the word cursor. Other places
+  come from the Arabic search on the word's text (no root data is
+  shipped), cached per word in `lens_cache`.
+- A spread (`App::spread_on`) draws the facing page in slots `PAGE2` and
+  `PAGE2_INK`; the odd page is on the right unless pages run left to right.
+- Speed is `Effect::SetSpeed`; `Player::set_speed` uses mpv's `--speed`,
+  ffplay's `atempo`, or rodio's `Sink::set_speed`.
 
 ## Reciting (the reader's own voice)
 

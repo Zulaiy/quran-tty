@@ -135,7 +135,16 @@ fn place(app: &mut App, buf: &mut Buffer, slot: u32, area: Rect, key: u64, bitma
     match app.gfx.paint_mode() {
         Paint::Cells => app.gfx.paint(buf, area, &bitmap),
         // The terminal draws over these cells; they stay blank.
-        Paint::Overlay => app.images.push(ImageRequest { slot, area, key, z: super::slots::z(slot), bitmap }),
+        Paint::Overlay => {
+            let backdrop = match buf[(area.x, area.y)].bg {
+                ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+                _ => match crate::theme::BG {
+                    ratatui::style::Color::Rgb(r, g, b) => (r, g, b),
+                    _ => (0, 0, 0),
+                },
+            };
+            app.images.push(ImageRequest { slot, area, key, z: super::slots::z(slot), bitmap, backdrop })
+        }
         Paint::Text => {}
     }
 }
@@ -191,6 +200,54 @@ pub fn marked(app: &mut App, slot: u32, key: u64, img: &Rendered, marks: &[(u32,
                 rect.h / 5,
                 *colour,
             );
+        }
+        copy
+    });
+    Some((bitmap, key))
+}
+
+/// The word the lens is on.
+pub const LENS_WORD: Rgba = Rgba(0x6C, 0xC5, 0xB0, 0x70);
+
+/// `src` (a picture of `img`) with words covered over, for hifz: a rounded
+/// patch of `colour` over each word, or over all but its first letter (the
+/// right-hand end, Arabic being written from the right).
+pub fn covered(
+    app: &mut App,
+    slot: u32,
+    key: u64,
+    src: &Bitmap,
+    img: &Rendered,
+    covers: &[(u32, crate::app::Cover)],
+    colour: Rgba,
+) -> Option<(Rc<Bitmap>, u64)> {
+    use crate::app::Cover;
+    let found: Vec<(quran_tty_core::Rect, Cover)> = covers
+        .iter()
+        .filter_map(|(id, c)| img.words.iter().find(|b| b.word_id == *id).map(|b| (b.rect, *c)))
+        .collect();
+    if found.is_empty() {
+        return None;
+    }
+    let mut parts = vec![0x4849_465a, u32::from_be_bytes([colour.0, colour.1, colour.2, colour.3]) as u64];
+    for (id, c) in covers {
+        parts.push(*id as u64 * 2 + u64::from(*c == Cover::AllButFirst));
+    }
+    let key = mix(key, &parts);
+    let bitmap = composed(app, slot | 0x2000_0000, key, || {
+        let mut copy = src.clone();
+        for (rect, cover) in &found {
+            let trim = rect.h / 4;
+            let w = match cover {
+                Cover::Whole => rect.w + 2,
+                // Leave the first letter: about a third of the word, or
+                // more for a short one.
+                Cover::AllButFirst => rect.w.saturating_sub((rect.w / 3).max(rect.h / 3)),
+            };
+            if w == 0 {
+                continue;
+            }
+            pixels::tint_rect(&mut copy, rect.x.saturating_sub(1), rect.y + trim, w, rect.h.saturating_sub(trim * 2), rect.h / 6, colour);
         }
         copy
     });

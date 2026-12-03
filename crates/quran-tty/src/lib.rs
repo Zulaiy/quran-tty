@@ -36,6 +36,7 @@ pub mod listen;
 pub mod persist;
 pub mod pixels;
 pub mod probe;
+pub mod progress;
 pub mod recite;
 pub mod setup;
 pub mod tafsir;

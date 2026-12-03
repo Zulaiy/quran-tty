@@ -143,7 +143,11 @@ impl App {
                     self.recite.state = ReciteState::Listening;
                 }
             }
-            Event::Position { place, at, word } => self.recite_position(place, at, word),
+            Event::Position { place, at, word } => {
+                self.recite_position(place, at, word);
+                // Hifz uncovers what was said.
+                self.hifz_follow();
+            }
             Event::Check { id, verdict, class, at, word } => self.recite_check(id, verdict, class, at, word),
             Event::End { .. } => {
                 let n = self.recite.confirmed();

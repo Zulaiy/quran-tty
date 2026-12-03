@@ -10,7 +10,9 @@
 #   2. gets the source and builds `qtty` with cargo (into cargo's bin folder);
 #   3. builds the Quran database and fetches the mushaf page fonts into the
 #      data folder (~/.local/share/quran-tty), unless they are already there;
-#   4. if you ask for them, sets up the optional features:
+#   4. on WSL, checks that Windows Terminal is new enough to show the pages
+#      sharply (1.22 or later, for sixel images) and says how to update it;
+#   5. if you ask for them, sets up the optional features:
 #        --audio    listening to a reciter (a player, on Linux)
 #        --recite   following your own recitation (the recogniser and its
 #                   model, about 110 MB; a recorder, on Linux; and Node.js
@@ -331,6 +333,60 @@ ensure_node() {
     fi
 }
 
+# -- the terminal -------------------------------------------------------------
+
+# version_at_least VERSION MAJOR MINOR: whether a dotted version is at least
+# MAJOR.MINOR.
+version_at_least() {
+    major=${1%%.*}
+    rest=${1#*.}
+    minor=${rest%%.*}
+    case "$major$minor" in
+    '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "$major" -gt "$2" ] || { [ "$major" -eq "$2" ] && [ "$minor" -ge "$3" ]; }
+}
+
+is_wsl() {
+    [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null
+}
+
+# Under WSL, the versions of Windows Terminal installed on the Windows side,
+# one a line (stable and preview may both be there). Empty when Windows
+# cannot be asked.
+windows_terminal_versions() {
+    have powershell.exe || return 0
+    powershell.exe -NoProfile -NonInteractive -Command \
+        "Get-AppxPackage -Name 'Microsoft.WindowsTerminal*' | ForEach-Object { \$_.Version }" 2>/dev/null |
+        tr -d '\r' | grep -E '^[0-9]+\.[0-9]+' || true
+}
+
+# check_terminal: say whether the terminal will show the pages sharply.
+# Windows Terminal draws sixel images from 1.22 on; older ones fall back to
+# coarse blocks. Nothing is changed: updating Windows Terminal from inside it
+# would close the window this installer runs in.
+check_terminal() {
+    is_wsl || return 0
+    step "Checking Windows Terminal"
+    versions=$(windows_terminal_versions)
+    if [ -z "$versions" ]; then
+        if [ -n "${WT_SESSION:-}" ]; then
+            say "    could not ask Windows which version is installed."
+            terminal_note="Windows Terminal shows sharp pages from version 1.22 (Settings → About)."
+        fi
+        return 0
+    fi
+    newest=$(printf '%s\n' "$versions" | sort -t . -k 1,1n -k 2,2n | tail -n 1)
+    if version_at_least "$newest" 1 22; then
+        say "    Windows Terminal $newest: sharp pages (sixel images)"
+    else
+        say "    Windows Terminal $newest: too old for sharp pages; qtty will draw coarse blocks."
+        terminal_note="Update Windows Terminal to 1.22 or later for sharp pages, after this window is closed:
+        winget upgrade --id Microsoft.WindowsTerminal --exact
+    (in PowerShell or cmd), or from the Microsoft Store. WezTerm works too."
+    fi
+}
+
 # -- removing -----------------------------------------------------------------
 
 # Remove a folder, but only one that is plainly quran-tty's own.
@@ -389,6 +445,7 @@ main() {
     purge=0
     rust_installed=0
     node_work=""
+    terminal_note=""
     for arg in "$@"; do
         case "$arg" in
         --no-data) want_data=0 ;;
@@ -523,6 +580,8 @@ main() {
         QURAN_TTY_DATA_DIR=$data "$bin" setup
     fi
 
+    check_terminal
+
     recite_ready=0
     if [ "$want_recite" = 1 ]; then
         step "Setting up reciting"
@@ -551,8 +610,14 @@ main() {
         say "Open a new terminal so \`qtty\` is found, or add this line to your shell profile:"
         say "    export PATH=\"$(bin_dir):\$PATH\""
     fi
+    if [ -n "$terminal_note" ]; then
+        say
+        say "$terminal_note"
+    fi
     say
-    say "Run it in a terminal with kitty graphics (kitty, WezTerm, Ghostty, Konsole):"
+    say "Run it in a terminal that shows images: kitty, WezTerm, Ghostty or Konsole"
+    say "(kitty graphics), or Windows Terminal 1.22 or later (sixel). Elsewhere it"
+    say "draws coarse blocks. Click, or use the keys (? lists them)."
     say "    qtty            read"
     say "    qtty doctor     check the terminal and the data"
     if [ "$want_recite" = 0 ]; then

@@ -4,16 +4,18 @@
 use ratatui::buffer::Buffer;
 use ratatui::layout::Rect;
 use ratatui::style::{Modifier, Style};
-use quran_tty_core::{LineKind, Result, Rgba, WordKind};
+use quran_tty_core::{AyahRef, LineKind, Result, Rgba, WordKind};
 
 use super::chrome::{self, bold, fg, italic, put, put_fit, put_right, put_segs, Status};
 use super::image::{
-    line_window, marked, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer, MISTAKE, SPOKEN_WORD,
-    SUSPECTED,
+    covered, line_window, marked, page_image, page_layer, place_fitted, place_window, viewport_top, PageLayer, LENS_WORD,
+    MISTAKE, SPOKEN_WORD, SUSPECTED,
 };
+use super::study::{draw_word, font_px};
 use super::{gfx_label, slots, Chrome, PAGE_ASPECT};
 use crate::app::palette::revelation_name;
-use crate::app::App;
+use crate::app::{speed_name, App, Cover, Hit, PlayState};
+use crate::progress::Strength;
 use crate::gfx::Paint;
 use crate::pixels::HAlign;
 use crate::text::{width, wrap};
@@ -49,7 +51,7 @@ pub fn position_label(app: &App) -> String {
 pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
     let layout = reader_layout(full.width, full.height);
     let (juz, hizb) = app.ayah_data(app.cur).map_or((0, 0), |a| (a.juz, a.hizb));
-    let hints = vec![
+    let mut hints = vec![
         ("j/k", "ayah"),
         ("h/l", "page"),
         ("/", "search"),
@@ -59,6 +61,39 @@ pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
         ("r", "recite"),
         ("m", "mark"),
     ];
+    // Last, so narrow windows drop it first.
+    hints.push(("z", if app.page_only { "panels" } else { "page only" }));
+    if app.hifz.on() {
+        hints = vec![("space", "knew it"), ("x", "missed it"), ("↵", "show the ayah"), ("H", "hints"), ("j/k", "ayah"), ("esc", "hifz off")];
+    } else if app.lens {
+        hints = vec![("w/b", "word"), ("j/k", "ayah"), ("click", "a word"), ("space", "play"), ("esc", "close")];
+    }
+    if app.page_only {
+        // The page alone, as large as the body allows; `+` zooms across the
+        // whole width. The lens or the hifz panel takes the right edge.
+        let pane = chrome::inset(body, 2, 0);
+        let side_w = if (app.lens || app.hifz.on()) && pane.width >= 80 { 38 } else { 0 };
+        let (pane, side) = chrome::take_right(pane, side_w);
+        if app.spread_on() && app.gfx().paint_mode() != Paint::Text {
+            spread_pane(app, buf, pane);
+        } else {
+            page_pane(app, buf, pane, false);
+        }
+        if side_w > 0 {
+            let (rule, panel) = chrome::take_left(side, 1);
+            chrome::vrule(buf, rule, theme::BORDER);
+            side_panel(app, buf, panel);
+        }
+        let status = Status {
+            chip: "PAGE",
+            chip_bg: theme::ACCENT,
+            pos: position_label(app),
+            info: format!("Juz {juz} · Hizb {hizb} · Page {}", app.page),
+            right: app.info.name.clone(),
+            gfx: gfx_label(app),
+        };
+        return Chrome { hints, status };
+    }
     let status = match layout {
         ReaderLayout::Compact => {
             compact(app, buf, body);
@@ -84,7 +119,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
             }
             let (rule, panel) = chrome::take_left(right, 1);
             chrome::vrule(buf, rule, theme::BORDER);
-            ayah_panel(app, buf, panel);
+            side_panel(app, buf, panel);
             page_pane(app, buf, chrome::inset(mid, 2, 1), false);
             Status {
                 chip: "PAGE",
@@ -103,7 +138,7 @@ pub fn draw(app: &mut App, buf: &mut Buffer, full: Rect, body: Rect) -> Chrome {
 // Panes
 // ---------------------------------------------------------------------------
 
-fn surah_list(app: &App, buf: &mut Buffer, area: Rect) {
+fn surah_list(app: &mut App, buf: &mut Buffer, area: Rect) {
     if area.height == 0 || area.width < 4 {
         return;
     }
@@ -123,9 +158,11 @@ fn surah_list(app: &App, buf: &mut Buffer, area: Rect) {
     // Keep the current surah about a third of the way down.
     let top = if app.surahs.len() <= rows { 0 } else { sel.saturating_sub(rows / 3).min(app.surahs.len() - rows) };
     let show_arabic = app.gfx().paint_mode() == Paint::Text;
-    for (i, s) in app.surahs.iter().enumerate().skip(top).take(rows) {
+    let surahs = app.surahs.clone();
+    for (i, s) in surahs.iter().enumerate().skip(top).take(rows) {
         let y = area.y + 1 + (i - top) as u16;
         let row = Rect::new(area.x, y, area.width, 1);
+        app.hits.push((row, Hit::Jump(AyahRef::new(s.number, 1))));
         let selected = i == sel;
         if selected {
             chrome::fill(buf, row, Style::new().bg(theme::SEL_BG));
@@ -191,6 +228,182 @@ impl Column {
     }
 }
 
+/// The panel beside the page: the lens, hifz, or the ayah.
+fn side_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
+    if app.lens {
+        lens_panel(app, buf, area);
+    } else if app.hifz.on() {
+        hifz_panel(app, buf, area);
+    } else {
+        ayah_panel(app, buf, area);
+    }
+}
+
+/// The word lens: one word, what it means, and where else it is found.
+fn lens_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
+    let inner = chrome::inset(area, 2, 0);
+    if inner.width < 12 || inner.height < 4 {
+        return;
+    }
+    let mut col = Column::new(inner);
+    let Some(w) = app.lens_word() else {
+        col.line(buf, "this ayah has no words", fg(theme::DIM));
+        return;
+    };
+    let n = app.word_count(app.cur);
+    col.line(buf, &format!("WORD {} OF {} · {}", app.word + 1, n, app.cur), fg(theme::DIM));
+    col.gap(1);
+    let big = if app.gfx().paint_mode() == Paint::Text { 1 } else { 4.min(col.left()) };
+    let size = font_px(app, 2.0);
+    draw_word(app, buf, slots::LENS_WORD, Rect::new(inner.x, col.y, inner.width, big), &w.word, size, fg(theme::BRIGHT));
+    col.gap(big);
+    if let Some(t) = &w.transliteration {
+        col.line(buf, t, italic(theme::SOFT));
+    }
+    match &w.gloss {
+        Some(g) => col.para(buf, g, bold(theme::ACCENT), 3),
+        None => col.line(buf, "no meaning on record", fg(theme::DIM)),
+    }
+    col.gap(1);
+    col.rule(buf);
+    let places = app.lens_places();
+    let heading = match places.total {
+        0 => "NOWHERE ELSE".to_string(),
+        1 => "IN ONE OTHER AYAH".to_string(),
+        n => format!("IN {n} OTHER AYAHS"),
+    };
+    col.line(buf, &heading, fg(theme::DIM));
+    let room = col.left().saturating_sub(2) as usize;
+    for at in places.places.iter().take(room) {
+        let y = col.y;
+        app.hits.push((Rect::new(inner.x, y, inner.width, 1), Hit::Jump(*at)));
+        let x = inner.x + put(buf, inner.x, y, 8, &at.to_string(), fg(theme::BRIGHT));
+        put_fit(buf, x + 1, y, inner.right().saturating_sub(x + 1), app.surah_name(at.surah), fg(theme::DIM));
+        col.y += 1;
+    }
+    let shown = places.places.len().min(room);
+    if places.total > shown {
+        col.line(buf, &format!("… and {} more", places.total - shown), fg(theme::DIMMER));
+    }
+    if col.left() > 1 {
+        col.gap(1);
+        col.line(buf, "same word, letters folded as search does", fg(theme::DIMMER));
+    }
+}
+
+/// Hifz: how each ayah of the surah stands, and what is due.
+fn hifz_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
+    let inner = chrome::inset(area, 2, 0);
+    if inner.width < 12 || inner.height < 4 {
+        return;
+    }
+    let mut col = Column::new(inner);
+    col.line(buf, &format!("HIFZ · {}", app.hifz.level.name()), bold(theme::CHIP_RECITE));
+    col.gap(1);
+    col.line(buf, &format!("{} {}", app.cur.surah, app.surah_name(app.cur.surah).to_uppercase()), fg(theme::DIM));
+    let count = app.surah(app.cur.surah).map_or(0, |s| s.ayah_count);
+    let room = (col.left() / 2).max(3);
+    let first = app.cur.ayah.saturating_sub(room / 2).max(1);
+    let last = (first + room - 1).min(count);
+    for a in first..=last {
+        let at = AyahRef::new(app.cur.surah, a);
+        let y = col.y;
+        if col.left() == 0 {
+            break;
+        }
+        let row = Rect::new(inner.x, y, inner.width, 1);
+        if at == app.cur {
+            chrome::fill(buf, row, Style::new().bg(theme::SEL_BG));
+        }
+        app.hits.push((row, Hit::Ayah(at)));
+        put(buf, inner.x, y, 8, &at.to_string(), fg(if at == app.cur { theme::BRIGHT } else { theme::TEXT }));
+        let (label, colour) = match (app.progress.strength(at), app.progress.hifz.get(&at)) {
+            (Strength::Solid, _) => ("● solid".to_string(), theme::CHIP_RECITE),
+            (Strength::Shaky, Some(m)) => (format!("◐ shaky · {} slip{}", m.slips, if m.slips == 1 { "" } else { "s" }), theme::ACCENT),
+            _ => ("○ new".to_string(), theme::DIM),
+        };
+        put_right(buf, row, &label, fg(colour));
+        col.y += 1;
+    }
+    col.gap(1);
+    col.line(buf, "DUE FOR REVIEW", fg(theme::DIM));
+    let mut by_surah: Vec<(u16, usize)> = Vec::new();
+    for (at, _) in app.progress.due(app.today) {
+        match by_surah.last_mut() {
+            Some((s, n)) if *s == at.surah => *n += 1,
+            _ => by_surah.push((at.surah, 1)),
+        }
+    }
+    if by_surah.is_empty() {
+        col.line(buf, "nothing due today", fg(theme::DIMMER));
+    }
+    for (s, n) in by_surah.iter().take(4) {
+        let line = format!("{s} {} · {n} ayah{}", app.surah_name(*s), if *n == 1 { "" } else { "s" });
+        col.line(buf, &line, fg(theme::TEXT));
+    }
+    if col.left() > 4 {
+        col.gap(1);
+        col.line(buf, "HOW IT WORKS", fg(theme::DIM));
+        col.para(
+            buf,
+            "space uncovers a word you knew, x one you missed. Recite with r and words uncover as you say them. A clean ayah comes back later each time; a slip brings it back tomorrow.",
+            fg(theme::SOFT),
+            col.left(),
+        );
+    }
+}
+
+/// While a recitation plays: the surah as a line to click on, the loop,
+/// the speed.
+fn listen_section(app: &mut App, buf: &mut Buffer, col: &mut Column) {
+    let l = app.listen.clone();
+    let count = app.surah(l.at.surah).map_or(1, |s| s.ayah_count.max(1));
+    let state = match l.state {
+        PlayState::Playing => "▶ playing",
+        PlayState::Paused => "❚❚ paused",
+        PlayState::Starting => "… starting",
+        PlayState::Stopped => "stopped",
+    };
+    col.line(buf, &format!("LISTENING · {state} {}", l.at), fg(theme::CHIP_LISTEN));
+    col.line(buf, &l.reciter.1, fg(theme::TEXT));
+    if col.left() >= 2 {
+        // One cell per stretch of ayahs; the loop in a lighter shade.
+        let bar = Rect::new(col.area.x, col.y, col.area.width, 1);
+        let ayah_at = |i: u16| ((i as u32 * count as u32) / bar.width.max(1) as u32 + 1).min(count as u32) as u16;
+        for i in 0..bar.width {
+            let a = ayah_at(i);
+            let at = AyahRef::new(l.at.surah, a);
+            let in_loop = l.range.is_some_and(|(x, y)| at >= x && at <= y);
+            let (sym, colour) = if a == l.at.ayah && (i == 0 || ayah_at(i - 1) != a) {
+                ("●", theme::BRIGHT)
+            } else if a <= l.at.ayah {
+                ("━", theme::CHIP_LISTEN)
+            } else if in_loop {
+                ("━", theme::SOFT)
+            } else {
+                ("─", theme::BORDER)
+            };
+            put(buf, bar.x + i, bar.y, 1, sym, fg(colour));
+            app.hits.push((Rect::new(bar.x + i, bar.y, 1, 1), Hit::Jump(at)));
+        }
+        col.y += 1;
+        let ends = Rect::new(col.area.x, col.y, col.area.width, 1);
+        put(buf, ends.x, ends.y, 6, "1", fg(theme::DIMMER));
+        put_right(buf, ends, &count.to_string(), fg(theme::DIMMER));
+        col.y += 1;
+    }
+    match l.range {
+        Some((a, b)) => col.line(buf, &format!("loop {a}–{b} · pass {}", l.pass.max(1)), fg(theme::CHIP_RECITE)),
+        None => col.line(buf, "[ and ] set a loop", fg(theme::DIMMER)),
+    }
+    let mut extra = format!("speed {} · < >", speed_name(app.speed));
+    if l.repeat != crate::app::Repeat::Off {
+        extra.push_str(" · repeat ayah");
+    }
+    col.line(buf, &extra, fg(theme::DIM));
+    col.gap(1);
+}
+
 fn ayah_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
     let inner = chrome::inset(area, 2, 0);
     if inner.width < 8 || inner.height == 0 {
@@ -240,6 +453,10 @@ fn ayah_panel(app: &mut App, buf: &mut Buffer, area: Rect) {
     let used = chrome::facts(buf, Rect::new(inner.x, col.y, inner.width, col.left()), &items);
     col.gap(used + 1);
     col.rule(buf);
+    if app.listen.active() {
+        listen_section(app, buf, &mut col);
+        col.rule(buf);
+    }
     if app.recite.active() || !app.recite.mistakes.is_empty() {
         heard_section(app, buf, &mut col);
         col.rule(buf);
@@ -408,9 +625,10 @@ pub fn page_pane(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Rec
     if area.width < 2 || area.height == 0 {
         return Rect::new(area.x, area.y, area.width, 0);
     }
+    let page = app.page;
     let result = match app.gfx().paint_mode() {
         Paint::Text => page_text(app, buf, area, band),
-        _ => page_pixels(app, buf, area, band),
+        _ => page_pixels(app, buf, area, band, page, (slots::PAGE, slots::PAGE_INK)),
     };
     match result {
         Ok(used) => used,
@@ -424,7 +642,29 @@ pub fn page_pane(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Rec
     }
 }
 
-fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Result<Rect> {
+/// Two facing pages: the odd one on the right (on the left with `:set pages
+/// ltr`), as an open mushaf has them.
+fn spread_pane(app: &mut App, buf: &mut Buffer, area: Rect) {
+    let pages = app.info.pages;
+    let first = if app.page % 2 == 1 { app.page } else { app.page - 1 };
+    let second = (first < pages).then_some(first + 1);
+    let (cw, ch) = app.gfx().cell_px();
+    let (cw, ch) = (cw.max(1) as f32, ch.max(1) as f32);
+    // Each page as tall as the pane; both side by side, meeting in the middle.
+    let cols = ((area.height as f32 * ch * PAGE_ASPECT / cw).floor() as u16).min(area.width / 2).max(1);
+    let mid = area.x + area.width / 2;
+    let left = Rect::new(mid.saturating_sub(cols), area.y, cols, area.height);
+    let right = Rect::new(mid, area.y, cols, area.height);
+    let (on_right, on_left) = if app.pages_ltr { (second, Some(first)) } else { (Some(first), second) };
+    for (rect, page, slots) in [(right, on_right, (slots::PAGE, slots::PAGE_INK)), (left, on_left, (slots::PAGE2, slots::PAGE2_INK))] {
+        let Some(page) = page else { continue };
+        if let Err(e) = page_pixels(app, buf, rect, false, page, slots) {
+            put_fit(buf, rect.x, rect.y, rect.width, &format!("page {page}: {e}"), fg(theme::ERROR));
+        }
+    }
+}
+
+fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool, page: u16, (base, ink): (u32, u32)) -> Result<Rect> {
     let (cw, ch) = app.gfx().cell_px();
     let (cw, ch) = (cw.max(1) as u32, ch.max(1) as u32);
     let avail_w = (area.width as u32 * cw) as f32;
@@ -443,15 +683,19 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
     let paper = app.theme.core().paper;
 
     // Overlay backends get the page as two stacked images, so that moving
-    // the highlight re-sends only the bottom one. Cell backends get one.
-    let layers: &[(u32, Option<PageLayer>, Rgba)] = if app.gfx().paint_mode() == Paint::Overlay {
-        &[(slots::PAGE, Some(PageLayer::Base), paper), (slots::PAGE_INK, Some(PageLayer::Ink), Rgba::TRANSPARENT)]
+    // the highlight re-sends only the bottom one. Cell backends get one, and
+    // so does sixel, which cannot stack pictures.
+    let layers: &[(u32, Option<PageLayer>, Rgba)] = if app.gfx().paint_mode() == Paint::Overlay && !app.gfx().inline() {
+        &[(base, Some(PageLayer::Base), paper), (ink, Some(PageLayer::Ink), Rgba::TRANSPARENT)]
     } else {
-        &[(slots::PAGE, None, paper)]
+        &[(base, None, paper)]
     };
+    let layers: Vec<(u32, Option<PageLayer>, Rgba)> = layers.to_vec();
+    let last = layers.len() - 1;
     let cur = app.cur;
-    let page = app.page;
     let marks = page_marks(app);
+    let covers = app.hifz_covers(page);
+    let cover_colour = cover_colour(app);
     let layer_image = |app: &mut App, layer: Option<PageLayer>, h: u32| match layer {
         Some(l) => page_layer(app, l, page, w_px, h, !band, Some(cur)),
         None => page_image(app, page, w_px, h, !band, Some(cur)),
@@ -464,8 +708,12 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
         let rect = Rect::new(x, y, cols, rows);
         for (n, &(slot, layer, fill)) in layers.iter().enumerate() {
             let (img, key) = layer_image(app, layer, rows as u32 * ch)?;
-            // The word being recited is marked on the bottom layer.
-            match Some(&marks).filter(|m| n == 0 && !m.is_empty()).and_then(|m| marked(app, slot, key, &img, m)) {
+            if n == 0 {
+                // Rendered at the size of the cells, so no offset.
+                app.hits.push((rect, Hit::Page { img: img.clone(), top: 0, cell: (cw as u16, ch as u16) }));
+            }
+            // Marks go on the bottom layer, hifz covers on the top one.
+            match dressed(app, slot, key, &img, (n == 0, n == last), &marks, &covers, cover_colour) {
                 Some((bitmap, key)) => place_fitted(app, buf, slot, rect, key, &bitmap, HAlign::Center, true, fill),
                 None => place_fitted(app, buf, slot, rect, key, &img.bitmap, HAlign::Center, true, fill),
             }
@@ -486,14 +734,49 @@ fn page_pixels(app: &mut App, buf: &mut Buffer, area: Rect, band: bool) -> Resul
         // A window onto a page taller than the pane, following the ayah.
         (Rect::new(x, area.y, cols, area.height), viewport_top(&first, cur, area.height as u32 * ch))
     };
+    app.hits.push((rect, Hit::Page { img: first.clone(), top, cell: (cw as u16, ch as u16) }));
     for (n, &(slot, layer, _)) in layers.iter().enumerate() {
         let (img, key) = layer_image(app, layer, full_h)?;
-        match Some(&marks).filter(|m| n == 0 && !m.is_empty()).and_then(|m| marked(app, slot, key, &img, m)) {
+        match dressed(app, slot, key, &img, (n == 0, n == last), &marks, &covers, cover_colour) {
             Some((bitmap, key)) => place_window(app, buf, slot, rect, key, &bitmap, top),
             None => place_window(app, buf, slot, rect, key, &img.bitmap, top),
         }
     }
     Ok(rect)
+}
+
+/// A layer of the page with its marks (`bottom`) and hifz covers (`top`);
+/// `None` when it needs neither.
+#[allow(clippy::too_many_arguments)]
+fn dressed(
+    app: &mut App,
+    slot: u32,
+    key: u64,
+    img: &quran_tty_core::Rendered,
+    (bottom, top): (bool, bool),
+    marks: &[(u32, Rgba)],
+    covers: &[(u32, Cover)],
+    colour: Rgba,
+) -> Option<(std::rc::Rc<quran_tty_core::Bitmap>, u64)> {
+    let mut out = if bottom && !marks.is_empty() { marked(app, slot, key, img, marks) } else { None };
+    if top && !covers.is_empty() {
+        let done = match out.clone() {
+            Some((bitmap, k)) => covered(app, slot, k, &bitmap, img, covers, colour),
+            None => covered(app, slot, key, &img.bitmap, img, covers, colour),
+        };
+        if done.is_some() {
+            out = done;
+        }
+    }
+    out
+}
+
+/// Hidden words are patches a little darker than the paper (lighter on the
+/// night page).
+fn cover_colour(app: &App) -> Rgba {
+    let t = app.theme.core();
+    let mix = |p: u8, i: u8| ((p as u32 * 80 + i as u32 * 20) / 100) as u8;
+    Rgba(mix(t.paper.0, t.ink.0), mix(t.paper.1, t.ink.1), mix(t.paper.2, t.ink.2), 0xFF)
 }
 
 /// Words to mark on the page: the one being recited, and what the
@@ -504,10 +787,17 @@ fn page_marks(app: &mut App) -> Vec<(u32, Rgba)> {
         let colour = if m.confirmed { MISTAKE } else { SUSPECTED };
         marks.extend(m.word_ids.iter().map(|id| (*id, colour)));
     }
+    marks.extend(app.hifz.missed.iter().map(|id| (*id, MISTAKE)));
     if let Some(id) = app.spoken_word_id() {
         // A word is marked once: being said now outranks an old mistake.
         marks.retain(|(other, _)| *other != id);
         marks.push((id, SPOKEN_WORD));
+    }
+    if app.lens {
+        if let Some(w) = app.lens_word() {
+            marks.retain(|(other, _)| *other != w.word.id);
+            marks.push((w.word.id, LENS_WORD));
+        }
     }
     marks
 }

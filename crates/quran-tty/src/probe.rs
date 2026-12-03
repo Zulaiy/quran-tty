@@ -4,6 +4,7 @@
 //! One round trip at startup: the kitty graphics support query, plus requests
 //! for the cell size in pixels. Every terminal answers the device-attributes
 //! request that ends the batch, so the wait is over as soon as that arrives;
+//! that answer also says whether the terminal draws sixel images (feature 4);
 //! a terminal that stays silent costs one timeout and leaves the guesswork in
 //! place.
 //!
@@ -27,6 +28,8 @@ pub struct Probe {
     pub kitty: Option<bool>,
     /// The terminal supports Unicode placeholders for images.
     pub placeholders: bool,
+    /// Its device attributes list sixel graphics.
+    pub sixel: bool,
     /// Size of one cell in device pixels, when the terminal reported it.
     pub cell_px: Option<(u16, u16)>,
 }
@@ -42,6 +45,7 @@ pub fn interpret(replies: &[Reply], size: Option<(u16, u16)>, tmux: bool) -> Pro
         // silence there proves nothing about the terminal behind it.
         probe.kitty = if support.graphics || !tmux { Some(support.graphics) } else { None };
     }
+    probe.sixel = replies.iter().any(|r| matches!(r, Reply::DeviceAttributes(attrs) if attrs.iter().skip(1).any(|&a| a == 4)));
     let sane = |w: u32, h: u32| (2..=200).contains(&w) && (2..=400).contains(&h);
     for reply in replies {
         match *reply {
@@ -166,7 +170,7 @@ mod tests {
         let r = replies(b"\x1b[6;22;10t\x1b[4;990;1600t\x1b_Gi=31;OK\x1b\\\x1b_Gi=32,e=T,U=1;OK\x1b\\\x1b[?62;c");
         assert_eq!(
             interpret(&r, Some((160, 45)), false),
-            Probe { answered: true, kitty: Some(true), placeholders: true, cell_px: Some((10, 22)) }
+            Probe { answered: true, kitty: Some(true), placeholders: true, sixel: false, cell_px: Some((10, 22)) }
         );
     }
 
@@ -175,8 +179,20 @@ mod tests {
         let r = replies(b"\x1b[4;900;1600t\x1b[?1;2c");
         assert_eq!(
             interpret(&r, Some((160, 45)), false),
-            Probe { answered: true, kitty: Some(false), placeholders: false, cell_px: Some((10, 20)) }
+            Probe { answered: true, kitty: Some(false), placeholders: false, sixel: false, cell_px: Some((10, 20)) }
         );
+    }
+
+    #[test]
+    fn windows_terminal_offers_sixel() {
+        // What Windows Terminal 1.22 answers: no kitty graphics, sixel (4)
+        // among its device attributes, cells of 10 × 20.
+        let r = replies(b"\x1b[6;20;10t\x1b[4;820;1460t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c");
+        let p = interpret(&r, Some((146, 41)), false);
+        assert_eq!((p.answered, p.kitty, p.sixel, p.cell_px), (true, Some(false), true, Some((10, 20))));
+        // The conformance level comes first and is not a feature: 4 there
+        // means nothing.
+        assert!(!interpret(&replies(b"\x1b[?4;6c"), None, false).sixel);
     }
 
     #[test]

@@ -48,6 +48,12 @@ pub struct Listen {
     pub reciter: (u32, String),
     /// What is making the sound, once known.
     pub player: String,
+    /// `[`: where a loop will start.
+    pub loop_from: Option<AyahRef>,
+    /// `]`: the ayahs played again and again, first and last.
+    pub range: Option<(AyahRef, AyahRef)>,
+    /// Times through the loop, counting the one playing.
+    pub pass: u16,
 }
 
 impl Default for Listen {
@@ -61,9 +67,15 @@ impl Default for Listen {
             repeat: Repeat::Off,
             reciter: (listen::DEFAULT_RECITER.0, listen::DEFAULT_RECITER.1.to_string()),
             player: String::new(),
+            loop_from: None,
+            range: None,
+            pass: 0,
         }
     }
 }
+
+/// Playback speeds `<` and `>` step through, in hundredths.
+pub const SPEEDS: [u16; 9] = [50, 60, 75, 85, 100, 115, 125, 150, 200];
 
 impl Listen {
     pub fn active(&self) -> bool {
@@ -178,6 +190,18 @@ impl App {
         if self.listen.repeat == Repeat::Ayah {
             return self.start_playing(at);
         }
+        // The end of a loop: back to its start.
+        if let Some((first, last)) = self.listen.range {
+            if at == last {
+                self.listen.pass = self.listen.pass.saturating_add(1);
+                if self.cur == at {
+                    if let Err(e) = self.goto(first) {
+                        self.fail(e);
+                    }
+                }
+                return self.start_playing(first);
+            }
+        }
         match self.next_ayah(at) {
             Some(next) => {
                 // Follow along only if the reader is still on the ayah
@@ -248,7 +272,55 @@ impl App {
         if self.listen.repeat != Repeat::Off {
             s.push_str(&format!(" · repeat {}", self.listen.repeat.name()));
         }
+        if let Some((a, b)) = self.listen.range {
+            s.push_str(&format!(" · loop {a}–{b} ×{}", self.listen.pass.max(1)));
+        }
+        if self.speed != 100 {
+            s.push_str(&format!(" · {}", speed_name(self.speed)));
+        }
         Some(s)
+    }
+
+    // -- loops and speed ---------------------------------------------------------
+
+    /// `[`: a loop starts at the selected ayah; with a loop set, no loop.
+    pub(crate) fn loop_start(&mut self) {
+        if self.listen.range.take().is_some() {
+            self.listen.loop_from = None;
+            self.say("loop off");
+            return;
+        }
+        self.listen.loop_from = Some(self.cur);
+        self.say(format!("loop from {} · ] on the ayah it ends at", self.cur));
+    }
+
+    /// `]`: the loop ends at the selected ayah, and plays.
+    pub(crate) fn loop_end(&mut self) {
+        let from = self.listen.loop_from.take().unwrap_or(self.cur);
+        let (first, last) = if from <= self.cur { (from, self.cur) } else { (self.cur, from) };
+        self.listen.range = Some((first, last));
+        self.listen.pass = 1;
+        self.say(format!("loop {first}–{last} · [ ends it"));
+        if !matches!(self.listen.state, PlayState::Playing | PlayState::Starting) {
+            if let Err(e) = self.goto(first) {
+                return self.fail(e);
+            }
+            self.start_playing(first);
+        }
+    }
+
+    /// `<` / `>`: slower or faster.
+    pub(crate) fn step_speed(&mut self, d: i32) {
+        let i = SPEEDS.iter().position(|&s| s >= self.speed).unwrap_or(SPEEDS.len() - 1) as i32;
+        let next = SPEEDS[(i + d).clamp(0, SPEEDS.len() as i32 - 1) as usize];
+        if next == self.speed {
+            self.say(if d > 0 { "fastest" } else { "slowest" });
+            return;
+        }
+        self.speed = next;
+        self.effects.push(Effect::SetSpeed(next));
+        self.effects.push(Effect::Save);
+        self.say(format!("speed {}", speed_name(next)));
     }
 
     // -- choosing a reciter ---------------------------------------------------
@@ -296,4 +368,9 @@ impl App {
         }
         true
     }
+}
+
+/// "0.85×"
+pub fn speed_name(hundredths: u16) -> String {
+    format!("{}.{:02}×", hundredths / 100, hundredths % 100)
 }

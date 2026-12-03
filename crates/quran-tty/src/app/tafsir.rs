@@ -99,7 +99,7 @@ impl App {
         self.mode = if self.tafsir.from == Mode::Tafsir { Mode::Reader } else { self.tafsir.from };
     }
 
-    fn load_tafsir(&mut self) {
+    pub(super) fn load_tafsir(&mut self) {
         self.tafsir.at = self.cur;
         self.tafsir.status = TafsirStatus::Loading;
         self.tafsir.scroll = 0;
@@ -204,6 +204,11 @@ impl App {
                     self.tafsir.source = (chosen.resource_id, chosen.name.clone());
                     self.effects.push(Effect::Save);
                     self.say(format!("tafsir: {}", chosen.name));
+                    // Chosen on the settings page: stay there.
+                    if self.settings_back.is_some() {
+                        self.tafsir_changed_from_settings();
+                        return false;
+                    }
                     // Open it on the selected ayah, wherever this was asked.
                     if self.mode != Mode::Tafsir {
                         self.tafsir.from = self.mode;

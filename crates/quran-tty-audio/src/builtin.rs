@@ -16,6 +16,7 @@ pub struct BuiltinPlayer {
     sink: Option<Sink>,
     file: Option<PathBuf>,
     paused: bool,
+    speed: f32,
 }
 
 impl BuiltinPlayer {
@@ -24,7 +25,7 @@ impl BuiltinPlayer {
         // The stream prints to stderr when dropped unless told not to, which
         // would scribble on a full-screen app.
         stream.log_on_drop(false);
-        Ok(Self { stream, sink: None, file: None, paused: false })
+        Ok(Self { stream, sink: None, file: None, paused: false, speed: 1.0 })
     }
 }
 
@@ -40,6 +41,7 @@ impl Player for BuiltinPlayer {
         let file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
         let source = Decoder::try_from(file).with_context(|| format!("cannot decode {}", path.display()))?;
         let sink = Sink::connect_new(self.stream.mixer());
+        sink.set_speed(self.speed);
         sink.append(source);
         if !start.is_zero() {
             // A failed seek leaves playback at the beginning, which is
@@ -87,5 +89,13 @@ impl Player for BuiltinPlayer {
 
     fn finished(&mut self) -> bool {
         !self.paused && self.sink.as_ref().is_some_and(Sink::empty)
+    }
+
+    fn set_speed(&mut self, speed: f32) -> Result<()> {
+        self.speed = speed;
+        if let Some(sink) = &self.sink {
+            sink.set_speed(speed);
+        }
+        Ok(())
     }
 }

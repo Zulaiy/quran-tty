@@ -8,7 +8,7 @@ use std::time::Duration;
 use anyhow::{bail, Context};
 use ratatui::backend::CrosstermBackend;
 use ratatui::crossterm::cursor::Show;
-use ratatui::crossterm::event::{self, Event};
+use ratatui::crossterm::event::{self, DisableMouseCapture, EnableMouseCapture, Event, MouseEventKind};
 use ratatui::crossterm::execute;
 use ratatui::crossterm::terminal::{
     self, disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen, SetTitle,
@@ -178,7 +178,7 @@ fn restore_terminal() {
     let mut out = io::stdout();
     // Leave the alternate screen (which also drops any images on it), show
     // the cursor, and pop the window title pushed at startup.
-    let _ = execute!(out, LeaveAlternateScreen, Show);
+    let _ = execute!(out, DisableMouseCapture, LeaveAlternateScreen, Show);
     if raw_escapes_ok() {
         let _ = out.write_all(b"\x1b[23;0t");
     }
@@ -207,6 +207,7 @@ fn run(args: Args) -> Result<()> {
     // Ask the terminal itself; its answer outranks the environment.
     let probe = probe::run(env.tmux, Duration::from_millis(400));
     env.kitty_query = probe.kitty;
+    env.sixel_query = probe.sixel;
     let cell = if io::stdout().is_terminal() { cell_px(probe.cell_px) } else { None };
     let (graphics, mut selection) = gfx::select(args.gfx, &env, cell);
     let state = state_path(backends.demo);
@@ -236,7 +237,14 @@ fn run(args: Args) -> Result<()> {
         store,
         renderer,
         graphics,
-        AppOptions { start: args.start, saved, theme: args.theme, notice: note.clone() },
+        AppOptions {
+            start: args.start,
+            home: saved.start_home != Some(false),
+            saved,
+            theme: args.theme,
+            notice: note.clone(),
+            today: quran_tty::progress::today(),
+        },
     )?;
     app.doctor =
         doctor_report(&env, probe, &selection, app.store(), demo, note.as_deref(), database.as_ref(), state.as_ref());
@@ -251,7 +259,9 @@ fn run(args: Args) -> Result<()> {
     enable_raw_mode().context("cannot switch the terminal to raw mode")?;
     let mut out = io::stdout();
     // The alternate screen, then push the window title (popped on exit).
-    execute!(out, EnterAlternateScreen)?;
+    // Clicks and the wheel. While the program has the mouse, selecting
+    // text takes shift (most terminals) or option (macOS) held down.
+    execute!(out, EnterAlternateScreen, EnableMouseCapture)?;
     if raw_escapes_ok() {
         out.write_all(b"\x1b[22;0t")?;
     }
@@ -308,7 +318,10 @@ fn run(args: Args) -> Result<()> {
                 }
             }
             while let Some(ev) = next.take() {
-                dirty = true;
+                // The pointer moving, dragging or letting go changes nothing;
+                // it must not cost a frame.
+                let idle = matches!(&ev, Event::Mouse(m) if matches!(m.kind, MouseEventKind::Moved | MouseEventKind::Drag(_) | MouseEventKind::Up(_)));
+                dirty |= !idle;
                 if let Event::Resize(..) = ev {
                     if let Some(px) = cell_px(probe.cell_px) {
                         app.set_cell_px(px);
@@ -373,6 +386,11 @@ fn run(args: Args) -> Result<()> {
                         }
                     }
                     Effect::StopAudio => audio.stop(),
+                    Effect::SetSpeed(hundredths) => {
+                        if let Err(e) = audio.set_speed(hundredths as f32 / 100.0) {
+                            app.notify(format!("speed: {e:#}"), true);
+                        }
+                    }
                     Effect::FetchReciters => {
                         terminal.draw(|frame| app.draw(frame))?;
                         app.flush_images(terminal.backend_mut())?;

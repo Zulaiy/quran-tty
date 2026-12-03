@@ -3,7 +3,8 @@
 A Quran reader for the terminal. The Arabic is not left to the terminal: quran-tty
 sets each mushaf page line for line with the Madinah mushaf's own page fonts,
 turns it into a picture, and shows it with the
-[kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/).
+[kitty graphics protocol](https://sw.kovidgoyal.net/kitty/graphics-protocol/),
+or as a sixel image where that is what the terminal offers (Windows Terminal).
 Menus, panels and the status bar are ordinary terminal text.
 
 Status: early. It reads, navigates, searches and studies word by word. It has
@@ -72,8 +73,9 @@ native Windows yet; use WSL, or build by hand as below.
 
 ## Get it running from a checkout
 
-You need Rust (stable) and a terminal that supports kitty graphics: kitty,
-WezTerm, Ghostty or Konsole. On Windows use WezTerm, natively or with WSL.
+You need Rust (stable) and a terminal that shows images: kitty, WezTerm,
+Ghostty or Konsole (kitty graphics), or Windows Terminal 1.22 or later (sixel),
+natively or with WSL. In other terminals the page is drawn with coarse blocks.
 
 ```sh
 # 1. Fetch the mushaf page fonts (once; about 10 seconds, 93 MB)
@@ -106,10 +108,22 @@ says so. The page fonts are what make each page match the printed mushaf.
 what it answered when asked about kitty graphics, the cell size, which
 renderer was chosen and why, and whether the data and fonts are in place.
 
-At startup quran-tty asks the terminal itself whether it supports kitty graphics and
-how big a cell is, so this normally needs no flags. Two overrides exist:
+At startup quran-tty asks the terminal itself whether it supports kitty graphics or
+sixel and how big a cell is, so this normally needs no flags. It prefers kitty
+graphics, then sixel, then half-blocks. Two overrides exist:
 
-- `--gfx kitty|blocks|text` picks the renderer yourself.
+- `--gfx kitty|sixel|blocks|text` picks the renderer yourself. Native Windows
+  cannot ask the terminal yet, so there Windows Terminal needs `--gfx sixel`.
+
+Windows Terminal draws sixel pictures at 10 × 20 pixels a cell whatever the
+font, and stretches them to the real cells, which softens them on a
+high-resolution screen. quran-tty sharpens pictures for it to make up for
+some of that. Inside qtty, `:set sharpen more` and `:set sharpen less` change
+how much (or `:set sharpen 0.7`, `off`, `default`); the change shows at once
+and is kept. Higher is crisper, with darker fringes along the strokes.
+`QURAN_TTY_SHARPEN` sets the starting amount until one is chosen in qtty. What helps most there is a smaller font size (fewer real
+pixels for each picture pixel) and a larger page: `z`, then `+`. For the
+sharpest page use a terminal with kitty graphics, such as WezTerm.
 - `QURAN_TTY_CELL_PX=10x22` sets the size of one cell in pixels. Use it if the page
   looks soft or the wrong size. Native Windows needs this for now, because quran-tty
   cannot yet read the terminal's answers there (WSL can).
@@ -117,7 +131,7 @@ how big a cell is, so this normally needs no flags. Two overrides exist:
 ## Using it
 
 ```
-qtty                 resume where you left off
+qtty                 the home screen (or the last page: see "Open on" in settings)
 qtty 2:255           open at an ayah
 qtty --page 42       open at a page
 qtty --demo          built-in demo data, no downloads needed
@@ -131,10 +145,12 @@ qtty --demo          built-in demo data, no downloads needed
 | `:` | jump: a surah name, `2:255`, `p 293`, `j 15` |
 | `/` | search the translation or the Arabic (Tab switches) |
 | `v` | page view / study view |
-| `w` `b` | next / previous word in study view |
+| `w` `b` | the word lens on the page: a word's meaning and the other ayahs that have it (next / previous word in study view); clicking a word of the selected ayah opens it too |
 | `T` | compare translations; there, `a` adds one, `P` makes one primary, `x` hides one |
 | `space` | play / pause the recitation from the selected ayah |
 | `R` | repeat the ayah |
+| `[` `]` | loop: `[` on the first ayah, `]` on the last; `[` again ends it |
+| `<` `>` | slower / faster (0.5× to 2×) |
 | `:reciter` | choose a reciter |
 | `r` | recite yourself: quran-tty finds where you are and follows (see below) |
 | `:recite test` | test your memory from the selected ayah |
@@ -143,15 +159,58 @@ qtty --demo          built-in demo data, no downloads needed
 | `y` | copy the reference |
 | `c` | cream / night page |
 | `+` `-` | Arabic size |
+| `z` | the page alone, without the side panels (with `+` it fills the width) |
+| `Z` | two facing pages, as an open mushaf; `h` / `l` turn both |
+| `H` | hifz: hide the words to recite from memory (see below) |
+| `~` | the home screen |
+| `J` | the journey map: every page, and how often you read it |
+| `,` | settings: where qtty opens, the daily goal, page colour, page turn, Arabic size, one or two pages, renderer, sharpening, reciter, speed, translation, tafsir (also `:settings` or `:set`) |
 | `?` | every key |
 | `q` | quit |
+
+The mouse works too: click a word on the page to select its ayah, a surah in
+the list to go there, a row or a word card in study view, or a key in the hint
+row to press it. On the settings page every button, list and `−`/`+` is
+clickable; on the home screen the tabs, rows, marks and actions are; on the
+journey map a page (click once to select it, again to open it); while
+listening, the line of the surah under "LISTENING" jumps to an ayah. The wheel moves by ayah (or through a list), and a click
+beside a popup closes it. While qtty has the mouse, hold shift (option on
+macOS) to select text with it.
+
+## Home and journey
+
+`qtty` opens on the home screen: carry on where you stopped (`c`), find a
+surah, juz or page (`/` and type; `Tab` switches between them; `2:255` or
+`p 42` goes straight there), your marks, recent surahs, and the way to
+everything else. `~` comes back to it from anywhere.
+
+Turning past a page counts it as read. `J` shows every page of the mushaf,
+one row per juz, shaded by how often you read it; the panel beside it says
+which pages of the juz are left and how far the current khatm has come at
+your daily goal (4 pages, set in settings). Pages whose ayahs you have
+memorised are green.
+
+## Hifz
+
+`H` hides the words of the page from the selected ayah on. `space` uncovers
+the next word when you knew it, `x` when you did not (it is marked red), `↵`
+uncovers the rest of the ayah. Reciting with `r` uncovers the words as you
+say them. `H` again leaves the first letter of each word as a hint; a third
+time, or `esc`, shows the whole page.
+
+A finished ayah is graded: without a slip it comes back for review after a
+day, then two, four, and so on; with a slip, tomorrow. `:review` (or `R` on
+the home screen) goes to the first ayah due. The panel beside the page shows
+how each ayah of the surah stands.
 
 ## Listening
 
 `space` recites from the selected ayah and carries on through the mushaf. The
 page follows: the ayah is highlighted and the word being recited is marked,
 on the page and in the study view. Moving to another ayah takes the
-recitation with you.
+recitation with you. `[` and `]` loop a stretch of ayahs, `<` and `>` change
+the speed; the panel beside the page shows where the recitation is in the
+surah, the loop and the speed.
 
 Sound comes from the system's audio device on Windows and macOS. On Linux
 (including WSL) quran-tty uses `mpv` or `ffplay`, so install one of them:

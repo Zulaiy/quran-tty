@@ -72,7 +72,7 @@ impl App {
         self.removing = None;
     }
 
-    fn make_primary(&mut self, id: &str) -> Result<()> {
+    pub(super) fn make_primary(&mut self, id: &str) -> Result<()> {
         self.store.set_primary_translation(id)?;
         // Cached ayahs carry the old translation.
         self.ayahs.clear();

@@ -7,16 +7,19 @@ use ratatui::layout::Rect;
 use ratatui::style::{Color, Style};
 use ratatui::Frame;
 
-use crate::app::{App, Mode, Overlay, Pending};
+use crate::app::{hint_key, App, Hit, Mode, Overlay, Pending};
 use crate::gfx::{GfxKind, Paint};
 use crate::theme;
 
 pub mod chrome;
 mod compare;
+mod home;
 pub mod image;
+mod journey;
 mod overlays;
 mod reader;
 mod search;
+mod settings;
 mod study;
 mod tafsir;
 #[cfg(test)]
@@ -33,10 +36,13 @@ pub mod slots {
     /// Overlay backends: the page's ink, on top of `PAGE`. Moving the
     /// highlight then re-sends only the cheap bottom layer.
     pub const PAGE_INK: u32 = 2;
+    /// The facing page of a two-page spread, and its ink.
+    pub const PAGE2: u32 = 3;
+    pub const PAGE2_INK: u32 = 4;
 
     /// Stacking order of a slot's image.
     pub fn z(slot: u32) -> i32 {
-        if slot == PAGE_INK {
+        if slot == PAGE_INK || slot == PAGE2_INK {
             2
         } else {
             1
@@ -59,6 +65,10 @@ pub mod slots {
     /// Tafsir view: the Arabic paragraphs in view, `TAFSIR_BLOCKS` of them.
     pub const TAFSIR_BLOCK: u32 = 710;
     pub const TAFSIR_BLOCKS: u32 = 100;
+    /// Home screen: the page in the continue card.
+    pub const HOME_PAGE: u32 = 800;
+    /// The word lens: the word, large.
+    pub const LENS_WORD: u32 = 900;
 }
 
 /// Mushaf page proportions, width over height, in pixels.
@@ -98,7 +108,26 @@ fn pending_label(app: &App) -> String {
 }
 
 pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
+    draw_screen(app, area, buf);
+    // A sixel picture lives in its cells, and writing to them would erase
+    // it: the frame skips them. When the picture goes, they are written
+    // again (a skipped cell never equals a written one), which removes it.
+    if app.gfx().inline() {
+        for r in &app.images {
+            let cells = r.area.intersection(buf.area);
+            for y in cells.top()..cells.bottom() {
+                for x in cells.left()..cells.right() {
+                    buf[(x, y)].set_skip(true);
+                }
+            }
+        }
+    }
+}
+
+fn draw_screen(app: &mut App, area: Rect, buf: &mut Buffer) {
     app.images.clear();
+    app.hits.clear();
+    app.popup = None;
     let area = area.intersection(buf.area);
     chrome::clear(buf, area, Style::new().bg(theme::BG).fg(theme::TEXT));
     if area.is_empty() {
@@ -117,6 +146,8 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         Mode::Search => search::draw(app, buf, body),
         Mode::Compare => compare::draw(app, buf, body),
         Mode::Tafsir => tafsir::draw(app, buf, body),
+        Mode::Home => home::draw(app, buf, body),
+        Mode::Journey => journey::draw(app, buf, body),
     };
     // While something plays, the status bar says so on every screen.
     if let Some(label) = app.listen_label() {
@@ -129,6 +160,13 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
         chrome_spec.status.chip_bg = theme::CHIP_RECITE;
         chrome_spec.status.info = label;
     }
+    if app.mode == Mode::Reader {
+        if let Some(label) = app.hifz_label() {
+            chrome_spec.status.chip = "HIFZ";
+            chrome_spec.status.chip_bg = theme::CHIP_RECITE;
+            chrome_spec.status.info = label;
+        }
+    }
     let pending = pending_label(app);
     if !pending.is_empty() {
         chrome_spec.status.right = pending;
@@ -137,7 +175,10 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
     chrome::hrule(buf, rule_area, theme::BORDER);
     match &app.message {
         Some(m) => chrome::message(buf, hint_area, &m.text, m.error),
-        None => chrome::hints(buf, hint_area, &chrome_spec.hints, Some(("?", "help"))),
+        None => {
+            let spots = chrome::hints(buf, hint_area, &chrome_spec.hints, Some(("?", "help")));
+            app.hits.extend(spots.into_iter().filter_map(|(r, k)| Some((r, Hit::Key(hint_key(&k)?)))));
+        }
     }
     chrome::status(buf, status_area, &chrome_spec.status);
 
@@ -148,7 +189,11 @@ pub fn draw(app: &mut App, area: Rect, buf: &mut Buffer) {
     // the screen, clear of the hint row and the status bar.
     dim(buf, Rect::new(area.x, area.y, area.width, area.height - status_area.height));
     let room = Rect::new(area.x, area.y, area.width, area.height - status_area.height - hint_area.height);
+    // While a popup is open it takes every key, so nothing behind it is
+    // clickable; a click beside it closes it. A popup may record its own.
+    app.hits.clear();
     let popup = overlays::draw(app, buf, room);
+    app.popup = Some(popup);
     // The terminal would draw images over the popup, so the ones it covers
     // are withdrawn for as long as it is open.
     if app.gfx().paint_mode() == Paint::Overlay {
