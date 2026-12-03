@@ -25,6 +25,7 @@ import argparse
 import concurrent.futures
 import datetime
 import hashlib
+import http.client
 import json
 import os
 import random
@@ -241,7 +242,9 @@ def http_get(url, timeout=60):
             if e.code in (400, 401, 403, 404, 405, 407, 410):
                 raise FetchError("HTTP %d for %s" % (e.code, url)) from e
             log("  retry %d/%d after HTTP %d: %s" % (attempt + 1, RETRIES, e.code, url))
-        except (urllib.error.URLError, TimeoutError, ConnectionError, FetchError, OSError) as e:
+        # http.client.HTTPException covers a body cut off part-way
+        # (IncompleteRead), which is not an OSError.
+        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ConnectionError, FetchError, OSError) as e:
             last = e
             log("  retry %d/%d after %s: %s" % (attempt + 1, RETRIES, type(e).__name__, url))
     raise FetchError("giving up on %s: %r" % (url, last))

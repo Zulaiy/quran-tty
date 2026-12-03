@@ -14,8 +14,8 @@ The project is quran-tty; the command you type is `qtty`.
 
 ## Install
 
-On Linux, macOS or WSL, one command builds `qtty`, builds the Quran
-database and fetches the page fonts (about five minutes in all):
+On Linux, macOS or WSL, one command installs what is missing, builds `qtty`,
+builds the Quran database and fetches the page fonts (about five minutes):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/Zulaiy/quran-tty/main/install.sh | sh
@@ -28,18 +28,33 @@ With the GitHub CLI signed in (`gh auth login`, then `gh auth setup-git`):
 gh api repos/Zulaiy/quran-tty/contents/install.sh -H "Accept: application/vnd.github.raw" | sh
 ```
 
-It needs git, Rust (from rustup.rs), a C compiler and Python 3. It does not
-use sudo: the command goes into cargo's bin folder and the data into
-`~/.local/share/quran-tty`. To remove it again:
+What it sets up, and how:
+
+- **A C compiler, git, Python 3** (and curl), if missing: through apt, dnf,
+  pacman, zypper or Homebrew. It shows the exact command and asks before
+  running it with sudo. `--yes` skips the question; `--no-sudo` only prints
+  the command.
+- **Rust**, if missing: through rustup, into your home folder.
+- **Listening** (`--audio`): on Linux, a player (mpv).
+- **Reciting** (`--recite`): the recogniser and its model (about 110 MB), on
+  Linux a recorder (parec), and Node.js. If the system's Node.js is missing
+  or older than 20.12, the official build is downloaded, checked against its
+  published checksum and kept in quran-tty's data folder (about 200 MB);
+  your system is not changed.
+- `--all` is both. Run on a terminal without either flag, it asks.
+
+Apart from the package-manager step nothing uses sudo: the command goes
+into cargo's bin folder and everything else into `~/.local/share/quran-tty`.
+To remove it again:
 
 ```sh
 sh install.sh --uninstall           # the command only
 sh install.sh --uninstall --purge   # and the data and your saved state
 ```
 
-(or `curl ... | sh -s -- --uninstall`). `sh install.sh --help` lists the
-options. There is no installer for native Windows yet; use WSL, or build by
-hand as below.
+(or `curl ... | sh -s -- --uninstall`). Rust and system packages are left in
+place. `sh install.sh --help` lists the options. There is no installer for
+native Windows yet; use WSL, or build by hand as below.
 
 ## Get it running from a checkout
 

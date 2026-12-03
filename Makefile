@@ -7,6 +7,8 @@ CARGO  ?= cargo
 PYTHON ?= python3
 # Passed to qtty by `make run`, e.g. `make run ARGS=2:255`.
 ARGS   ?=
+# Passed to install.sh by `make install`, e.g. `make install INSTALL=--all`.
+INSTALL ?=
 
 DB := data/quran-tty.db
 
@@ -66,8 +68,8 @@ check: test lint ## tests and clippy, as CI runs them
 
 # Through install.sh, so the command and its data end up where an installed
 # qtty looks for them (not only in this checkout).
-install: ## install the qtty command and its data for your user
-	QTTY_SRC="$(CURDIR)" sh install.sh
+install: ## install qtty, its data and missing tools (INSTALL=--all adds audio and recite)
+	QTTY_SRC="$(CURDIR)" sh install.sh $(INSTALL)
 
 uninstall: ## remove the installed qtty command (keeps data)
 	sh install.sh --uninstall

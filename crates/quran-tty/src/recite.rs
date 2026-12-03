@@ -161,9 +161,56 @@ impl Status {
     }
 }
 
+/// A Node.js of quran-tty's own: the installer puts one here when the
+/// system has none new enough.
+fn own_node(data_dir: &Path) -> PathBuf {
+    data_dir.join("node").join("bin").join(if cfg!(windows) { "node.exe" } else { "node" })
+}
+
+/// Which Node.js to use, given each candidate and the version it reports:
+/// the first that is new enough, else the first there is (so the reader is
+/// told what was found).
+fn choose_node(candidates: Vec<(PathBuf, Option<(u32, u32)>)>) -> Option<(PathBuf, Option<(u32, u32)>)> {
+    let good = candidates.iter().position(|(_, v)| v.is_some_and(|v| v >= MIN_NODE));
+    let mut candidates = candidates;
+    match good {
+        Some(i) => Some(candidates.swap_remove(i)),
+        None if candidates.is_empty() => None,
+        None => Some(candidates.swap_remove(0)),
+    }
+}
+
+/// The system's Node.js first, then quran-tty's own.
+fn find_node(data_dir: &Path) -> Option<(PathBuf, Option<(u32, u32)>)> {
+    let own = Some(own_node(data_dir)).filter(|p| p.is_file());
+    let found = find_program("node").into_iter().chain(own).map(|p| {
+        let version = node_version(&p);
+        (p, version)
+    });
+    choose_node(found.collect())
+}
+
+/// npm beside the chosen Node.js when there is one, else on `PATH`.
+fn find_npm(node: &Path) -> Option<PathBuf> {
+    let beside = node.parent().map(|dir| dir.join(if cfg!(windows) { "npm.cmd" } else { "npm" }));
+    beside.filter(|p| p.is_file()).or_else(|| find_program("npm"))
+}
+
+/// `PATH` with the chosen Node.js's folder first, so that npm (a script
+/// that starts "node") and the packages' install steps run that same one.
+fn path_with(node: &Path) -> std::ffi::OsString {
+    let mut dirs: Vec<PathBuf> = node.parent().map(Path::to_path_buf).into_iter().collect();
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    std::env::join_paths(dirs).unwrap_or_else(|_| std::env::var_os("PATH").unwrap_or_default())
+}
+
 pub fn status(data_dir: &Path) -> Status {
-    let node = find_program("node");
-    let node_version = node.as_deref().and_then(node_version);
+    let (node, node_version) = match find_node(data_dir) {
+        Some((node, version)) => (Some(node), version),
+        None => (None, None),
+    };
     let installed = dir(data_dir).join("node_modules").join("@tilawa").join("core").join("package.json").is_file();
     let model = std::fs::read_dir(models_dir(data_dir)).is_ok_and(|mut d| d.next().is_some());
     Status { node, node_version, installed, model }
@@ -315,7 +362,8 @@ pub fn setup(data_dir: &Path, out: &mut dyn Write) -> Result<bool> {
             return Ok(false);
         }
     }
-    let Some(npm) = find_program("npm") else {
+    let node = before.node.clone().expect("checked above");
+    let Some(npm) = find_npm(&node) else {
         writeln!(out, "  npm        not found (it normally comes with Node.js)")?;
         return Ok(false);
     };
@@ -325,6 +373,7 @@ pub fn setup(data_dir: &Path, out: &mut dyn Write) -> Result<bool> {
     let installed = Command::new(&npm)
         .current_dir(&dir)
         .args(["install", "--omit=dev", "--no-audit", "--no-fund", "--loglevel=error"])
+        .env("PATH", path_with(&node))
         // The runtime would otherwise fetch GPU libraries quran-tty does not use.
         .env("ONNXRUNTIME_NODE_INSTALL_CUDA", "skip")
         .stdin(Stdio::null())
@@ -427,6 +476,39 @@ mod tests {
         assert_eq!(local_word(AyahRef::new(37, 130), 3), 3);
         assert_eq!(local_word(AyahRef::new(37, 130), 4), 3);
         assert_eq!(local_word(AyahRef::new(37, 129), 4), 4);
+    }
+
+    #[test]
+    fn a_new_enough_node_is_preferred_wherever_it_is() {
+        let p = |s: &str| PathBuf::from(s);
+        // The system's is fine: use it.
+        assert_eq!(
+            choose_node(vec![(p("/usr/bin/node"), Some((22, 3))), (p("/data/node/bin/node"), Some((22, 9)))]),
+            Some((p("/usr/bin/node"), Some((22, 3))))
+        );
+        // The system's is too old: quran-tty's own.
+        assert_eq!(
+            choose_node(vec![(p("/usr/bin/node"), Some((18, 19))), (p("/data/node/bin/node"), Some((22, 9)))]),
+            Some((p("/data/node/bin/node"), Some((22, 9))))
+        );
+        // Neither will do: report the first, so its version can be shown.
+        assert_eq!(
+            choose_node(vec![(p("/usr/bin/node"), Some((18, 19))), (p("/data/node/bin/node"), None)]),
+            Some((p("/usr/bin/node"), Some((18, 19))))
+        );
+        assert_eq!(choose_node(vec![]), None);
+        assert_eq!(MIN_NODE, (20, 12));
+        assert_eq!(choose_node(vec![(p("a"), Some((20, 11))), (p("b"), Some((20, 12)))]).unwrap().0, p("b"));
+    }
+
+    #[test]
+    fn npm_runs_with_its_own_node_first_on_the_path() {
+        let node = Path::new("/data/node/bin/node");
+        let path = path_with(node);
+        let first = std::env::split_paths(&path).next().unwrap();
+        assert_eq!(first, Path::new("/data/node/bin"));
+        // No npm beside a node that does not exist: fall back to PATH (or none).
+        assert_eq!(find_npm(Path::new("/nonexistent/bin/node")), find_program("npm"));
     }
 
     #[test]
