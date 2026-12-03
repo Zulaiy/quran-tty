@@ -12,6 +12,20 @@ one.
 
 The project is quran-tty; the command you type is `qtty`.
 
+![The reader: a page of the Madinah mushaf with the selected ayah highlighted, the surah list on the left and the translation on the right](docs/screenshots/reader.png)
+
+| Reciting: a skipped ayah, marked | Tafsir: Ibn Kathir in Arabic |
+|---|---|
+| ![After reciting 18:10 and then 18:12, ayah 18:11 is marked red and listed as skipped](docs/screenshots/recite.png) | ![The tafsir view: the ayah on top and Ibn Kathir's Arabic commentary underneath](docs/screenshots/tafsir.png) |
+
+| Study: ayah by ayah, word by word |
+|---|
+| ![The study view: each ayah in Arabic with its translation and a word-by-word gloss](docs/screenshots/study.png) |
+
+These pictures come from `scripts/kitty_shot.py`, which runs quran-tty in a
+pretend kitty terminal and draws what it sends; a real terminal uses its own
+font for the text around the page.
+
 ## Install
 
 On Linux, macOS or WSL, one command installs what is missing, builds `qtty`,
